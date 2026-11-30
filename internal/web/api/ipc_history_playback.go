@@ -22,7 +22,7 @@ func (a IPCAPI) historyPlaybackOutput(c *gin.Context, channelID string) (*playOu
 		return nil, err
 	}
 	stream := gbs.HistoryStreamID("playback", ch.ID)
-	token, err := a.uc.newPlayToken(c, map[string]any{"stream": stream, "app": "rtp", "media_server_id": mediaServerID})
+	token, err := a.uc.newPlayToken(c, smsPlayGrant{stream: stream, app: "rtp", mediaServerID: mediaServerID})
 	if err != nil {
 		return nil, err
 	}

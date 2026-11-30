@@ -97,27 +97,33 @@ func TestSessionRevocationAcrossProtectedEntrypointsAndRestart(t *testing.T) {
 	check(legacy, true)
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 	ctx.Set(sessionVersionClaim, uc.Conf.AdminSessionVersion)
-	play, err := uc.newPlayToken(ctx, map[string]any{"app": "rtp", "stream": "camera", "media_server_id": "default"})
+	grant := smsPlayGrant{app: "rtp", stream: "camera", mediaServerID: "default"}
+	play, err := uc.newPlayToken(ctx, grant)
 	if err != nil {
 		t.Fatal(err)
 	}
-	playClaims, err := web.ParseToken(play, uc.Conf.Server.HTTP.JwtSecret+"_play")
-	if err != nil || !uc.validPlaySession(playClaims) {
-		t.Fatal("new playback grant invalid")
+	oldPlay, err := web.NewToken(map[string]any{
+		"app": grant.app, "stream": grant.stream, "media_server_id": grant.mediaServerID,
+		sessionVersionClaim: uc.Conf.AdminSessionVersion,
+	}, uc.Conf.Server.HTTP.JwtSecret+"_play", web.WithExpiresAt(time.Now().Add(time.Hour)))
+	if err != nil {
+		t.Fatal(err)
 	}
-	checkPlay := func(wantValid bool) {
+	checkPlay := func(token string, wantValid bool) {
 		t.Helper()
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
-		c.Request = httptest.NewRequest("GET", "/proxy/sms/_media/default/rtp/camera.live.flv?token="+play, nil)
+		c.Request = httptest.NewRequest("GET", "/proxy/sms/_media/default/rtp/camera.live.flv?token="+token, nil)
 		if err := uc.verifyPlayToken(c, "/_media/default/rtp/camera.live.flv"); (err == nil) != wantValid {
 			t.Fatalf("playback proxy valid=%v: %v", wantValid, err)
 		}
 	}
-	checkPlay(true)
+	checkPlay(play, true)
+	checkPlay(oldPlay, true)
 	onvif := uc.Conf.Server.ONVIF
 	sessionTestChange(t, uc)
 	check(old, true)
-	checkPlay(false)
+	checkPlay(play, false)
+	checkPlay(oldPlay, false)
 	queryRequest := httptest.NewRequest("GET", "/normal?token="+old, nil)
 	queryResponse := httptest.NewRecorder()
 	r.ServeHTTP(queryResponse, queryRequest)
@@ -130,15 +136,12 @@ func TestSessionRevocationAcrossProtectedEntrypointsAndRestart(t *testing.T) {
 	if uc.Conf.Server.ONVIF != onvif {
 		t.Fatal("admin change modified ONVIF credentials")
 	}
-	if uc.validPlaySession(playClaims) {
-		t.Fatal("old playback grant survived password change")
-	}
 	// 已通过旧鉴权、尚未签发播放地址的请求不能得到新会话代次。
-	late, _ := uc.newPlayToken(ctx, map[string]any{})
-	lateClaims, _ := web.ParseToken(late, uc.Conf.Server.HTTP.JwtSecret+"_play")
-	if uc.validPlaySession(lateClaims) {
-		t.Fatal("in-flight old request minted new session grant")
+	late, err := uc.newPlayToken(ctx, grant)
+	if err != nil {
+		t.Fatal(err)
 	}
+	checkPlay(late, false)
 	current := sessionTestLogin(t, uc, "updated-password")
 	check(current, false)
 	// 外部凭据仍交由第三方认证，保留原有集成行为。

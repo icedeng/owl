@@ -10,7 +10,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gowvp/owl/internal/core/sms"
-	"github.com/ixugo/goddd/pkg/web"
 )
 
 type smsPlayGrant struct {
@@ -27,21 +26,9 @@ func (uc *Usecase) verifyPlayToken(c *gin.Context, requestPath string) error {
 	if token == "" {
 		return fmt.Errorf("缺少播放鉴权 token")
 	}
-	claims, err := web.ParseToken(token, uc.Conf.Server.HTTP.JwtSecret+"_play")
+	grant, err := uc.parsePlayGrant(token)
 	if err != nil {
-		return fmt.Errorf("无效的播放 token")
-	}
-	if !uc.validPlaySession(claims) {
-		return fmt.Errorf("播放 token 已过期或被撤销")
-	}
-	grant := smsPlayGrant{token: token}
-	app, hasApp := claims.Data["app"].(string)
-	grant.app = app
-	grant.stream, _ = claims.Data["stream"].(string)
-	grant.mediaServerID, _ = claims.Data["media_server_id"].(string)
-	// Lalmax 没有 app 路径段，允许现有签发方显式传入空 app。
-	if !hasApp || (grant.app != "" && !smsPlaySegment(grant.app)) || !smsPlaySegment(grant.stream) || !smsPlaySegment(grant.mediaServerID) {
-		return fmt.Errorf("播放 token 缺少有效的应用、流或节点信息")
+		return err
 	}
 	if !smsPlayPath(requestPath) {
 		return fmt.Errorf("无效的播放路径")

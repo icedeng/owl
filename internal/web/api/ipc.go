@@ -1611,9 +1611,7 @@ func (a IPCAPI) play(c *gin.Context, _ *struct{}) (*playOutput, error) {
 		host = h
 	}
 
-	playToken, err := a.uc.newPlayToken(c,
-		map[string]any{"stream": appStream, "app": app, "media_server_id": mediaServerID},
-	)
+	playToken, err := a.uc.newPlayToken(c, smsPlayGrant{stream: appStream, app: app, mediaServerID: mediaServerID})
 	if err != nil {
 		return nil, reason.ErrServer.SetMsg("生成播放 token 失败")
 	}
