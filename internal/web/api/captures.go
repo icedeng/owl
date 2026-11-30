@@ -275,7 +275,7 @@ func (a IPCAPI) runCapture(ctx context.Context, row *capture.Record) (runErr err
 	if row.RequestURL == "" && deviceSnapshotMode(ch, dev) == "gb28181_device_upload" {
 		method = "gb28181_device_upload"
 		// 每个任务独立回传键，禁止使用旧封面冒充本次结果。
-		state, err := a.uc.SipServer.QuerySnapshotContext(ctx, ch.DeviceID, ch.ChannelID, row.ID)
+		state, err := a.uc.SipServer.QuerySnapshotContext(ctx, dev.DeviceID, ch.ChannelID, row.ID)
 		if err != nil {
 			if saved, getErr := a.captures.Get(ctx, row.ID); getErr == nil && saved.State == "succeeded" {
 				return nil

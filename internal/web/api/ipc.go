@@ -310,6 +310,7 @@ func registerGB28181(g gin.IRouter, api IPCAPI, handler ...gin.HandlerFunc) {
 	// GB28181 协议特有的回调接口
 	g.Any("/gb28181/snapshot", api.gbSnapshotUpload)
 	g.Any("/gb28181/snapshot/:device_id/:cover_key/:session_id", api.gbSnapshotUpload)
+	g.Any("/s/:snapshot_ref/:session_id", api.gbSnapshotUpload)
 	{
 		group := g.Group("/gb28181/downloads", handler...)
 		group.GET("/:session_id", web.WrapH(api.directTCPDownloadState))
@@ -459,6 +460,10 @@ func (a IPCAPI) deviceHistory(c *gin.Context, in *deviceHistoryInput) (any, erro
 }
 
 func resolveGBSnapshotUploadTarget(c *gin.Context) (deviceID, coverKey, sessionID string) {
+	if ref := c.Param("snapshot_ref"); ref != "" {
+		deviceID, coverKey, _ = gbs.DecodeSnapshotUploadRef(ref)
+		return deviceID, coverKey, strings.TrimSpace(c.Param("session_id"))
+	}
 	deviceID = strings.TrimSpace(c.Param("device_id"))
 	coverKey = strings.TrimSpace(c.Param("cover_key"))
 	if coverKey == "" {

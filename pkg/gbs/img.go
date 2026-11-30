@@ -3,6 +3,8 @@ package gbs
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -13,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/gowvp/owl/pkg/gbs/sip"
 	"github.com/ixugo/netpulse/ip"
 )
@@ -56,7 +59,7 @@ func (g *GB28181API) QuerySnapshot(deviceID, targetID, coverKey string) (*Snapsh
 }
 
 // QuerySnapshotContext 下发抓拍并允许调用方取消 SIP 及业务应答等待。
-func (g *GB28181API) QuerySnapshotContext(ctx context.Context, deviceID, targetID, coverKey string) (out *SnapshotState, resultErr error) {
+func (g *GB28181API) QuerySnapshotContext(ctx context.Context, deviceID, channelID, coverKey string) (out *SnapshotState, resultErr error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -64,10 +67,10 @@ func (g *GB28181API) QuerySnapshotContext(ctx context.Context, deviceID, targetI
 		return nil, err
 	}
 	deviceID = strings.TrimSpace(deviceID)
-	targetID = strings.TrimSpace(targetID)
+	channelID = strings.TrimSpace(channelID)
 	coverKey = strings.TrimSpace(coverKey)
-	if targetID == "" {
-		targetID = deviceID
+	if channelID == "" {
+		channelID = deviceID
 	}
 	if err := validateSnapshotCoverKey(coverKey); err != nil {
 		return nil, err
@@ -85,13 +88,9 @@ func (g *GB28181API) QuerySnapshotContext(ctx context.Context, deviceID, targetI
 	if !ok || !ipc.IsOnlineNow() {
 		return nil, ErrDeviceOffline
 	}
-	var target Targeter = ipc
-	if targetID != deviceID {
-		channel, exists := g.svr.memoryStorer.GetChannel(deviceID, targetID)
-		if !exists {
-			return nil, ErrChannelNotExist
-		}
-		target = channel
+	target, targetID, err := ipc.snapshotRequestTarget(deviceID, channelID)
+	if err != nil {
+		return nil, err
 	}
 
 	sn, waitKey, pending, releaseOperation := g.reservePendingDeviceConfig(ctx, deviceID, targetID)
@@ -115,7 +114,7 @@ func (g *GB28181API) QuerySnapshotContext(ctx context.Context, deviceID, targetI
 		return nil, stateErr
 	}
 	uploadURL := g.buildSnapshotUploadURL(deviceID, coverKey, sessionID)
-	transfer, prepareErr := g.prepareExternalTransfer(ctx, ExternalTransferSpec{DeviceID: deviceID, ChannelID: targetID, TaskID: sessionID, CoverKey: coverKey, Kind: "snapshot_upload"})
+	transfer, prepareErr := g.prepareExternalTransfer(ctx, ExternalTransferSpec{DeviceID: deviceID, ChannelID: channelID, TaskID: sessionID, CoverKey: coverKey, Kind: "snapshot_upload"})
 	if transfer != nil {
 		defer func() {
 			if resultErr != nil {
@@ -159,6 +158,7 @@ func (g *GB28181API) QuerySnapshotContext(ctx context.Context, deviceID, targetI
 	defer timer.Stop()
 	select {
 	case resp := <-pending.wait:
+		slog.InfoContext(ctx, "snapshot DeviceConfig response", "device_id", deviceID, "channel_id", channelID, "target_id", targetID, "sn", sn, "result", resp.Result)
 		if strings.EqualFold(strings.TrimSpace(resp.Result), "OK") {
 			var (
 				state    SnapshotState
@@ -186,6 +186,21 @@ func (g *GB28181API) QuerySnapshotContext(ctx context.Context, deviceID, targetI
 	case <-timer.C:
 		return nil, g.persistSnapshotOperationOutcome(pending.operation, deviceID, sessionID, "response_timeout", errors.New("wait snapshot response timeout"))
 	}
+}
+
+func (d *Device) snapshotRequestTarget(deviceID, channelID string) (Targeter, string, error) {
+	if channelID == deviceID {
+		return d, deviceID, nil
+	}
+	channel, ok := d.GetChannel(channelID)
+	if !ok || channel == nil {
+		return nil, "", ErrChannelNotExist
+	}
+	// 单通道摄像机以当前注册编码接收本机抓拍；录像机和多通道设备按所选通道寻址。
+	if isGBCameraIdentifier(deviceID) && d.Channels.Len() == 1 {
+		return d, deviceID, nil
+	}
+	return channel, channelID, nil
 }
 
 func (g *GB28181API) persistSnapshotOperationOutcome(operation *pendingDeviceOperation, deviceID, sessionID, status string, cause error) error {
@@ -765,10 +780,32 @@ func validSnapshotFileID(value, deviceID string) bool {
 	return err == nil
 }
 
-// buildSnapshotUploadURL 生成抓拍回传地址，避免硬编码固定地址。
-// 通过路径参数携带 device/coverKey/session，兼容部分设备不接受 query 参数的场景。
+// DecodeSnapshotUploadRef 还原短路径中的设备编码和任务 UUID，供上传端沿用原有会话校验。
+func DecodeSnapshotUploadRef(ref string) (deviceID, coverKey string, ok bool) {
+	const deviceBytes = 10 // 20 位十进制国标编码，每字节保存两位。
+	const size = deviceBytes + 16
+	if len(ref) != base64.RawURLEncoding.EncodedLen(size) {
+		return "", "", false
+	}
+	data, err := base64.RawURLEncoding.Strict().DecodeString(ref)
+	if err != nil || len(data) != size {
+		return "", "", false
+	}
+	deviceID = hex.EncodeToString(data[:deviceBytes])
+	if !isGBDeviceIdentifier(deviceID) {
+		return "", "", false
+	}
+	return deviceID, uuid.UUID(data[deviceBytes:]).String(), true
+}
+
+// buildSnapshotUploadURL 为持久化抓拍记录生成短地址；普通封面键继续使用原路径。
 func (g *GB28181API) buildSnapshotUploadURL(deviceID, coverKey, sessionID string) string {
 	path := fmt.Sprintf("/gb28181/snapshot/%s/%s/%s", deviceID, coverKey, sessionID)
+	if id, err := uuid.Parse(coverKey); err == nil && id.String() == coverKey && isGBDeviceIdentifier(deviceID) {
+		deviceBytes, _ := hex.DecodeString(deviceID)
+		ref := base64.RawURLEncoding.EncodeToString(append(deviceBytes, id[:]...))
+		path = "/s/" + ref + "/" + sessionID
+	}
 	if g.boot != nil {
 		baseURL := strings.TrimSpace(g.boot.Media.GBSnapshotBaseURL)
 		if baseURL != "" {

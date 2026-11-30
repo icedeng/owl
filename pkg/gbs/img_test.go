@@ -67,6 +67,28 @@ func TestBuildSnapshotUploadURLSupportsIPv6WebhookHost(t *testing.T) {
 	}
 }
 
+func TestSnapshotCompactUploadURLPreservesIdentity(t *testing.T) {
+	const base = "http://192.0.2.123:15123"
+	const device = "01000000001320000001"
+	const cover = "104cb963-8d58-4a35-8912-d45fbdcc8e21"
+	const session = "0123456789abcdefghijklmnopqrstuv"
+	api := &GB28181API{boot: &conf.Bootstrap{Media: conf.Media{GBSnapshotBaseURL: base}}}
+	address := api.buildSnapshotUploadURL(device, cover, session)
+	parts := strings.Split(strings.TrimPrefix(address, base+"/s/"), "/")
+	if len(address) != len(base)+71 || len(parts) != 2 || parts[1] != session {
+		t.Fatalf("unexpected compact upload URL %q", address)
+	}
+	gotDevice, gotCover, ok := DecodeSnapshotUploadRef(parts[0])
+	if !ok || gotDevice != device || gotCover != cover {
+		t.Fatalf("decoded target = %q, %q, %v", gotDevice, gotCover, ok)
+	}
+	for _, ref := range []string{parts[0][:34], strings.Repeat("_", 35), "!" + parts[0][1:]} {
+		if _, _, ok := DecodeSnapshotUploadRef(ref); ok {
+			t.Fatal("invalid compact reference accepted")
+		}
+	}
+}
+
 func TestSnapshotFinishedCompletesTrackedSession(t *testing.T) {
 	api, _ := newVersionGateAPI(GBVersion30)
 	sessionID := "snapshot-session-0000000000000002"
@@ -395,6 +417,40 @@ func TestQuerySnapshotRequiresOnlineDeviceAndOwnedTarget(t *testing.T) {
 	memory.device.IsOnline = false
 	if _, err := api.QuerySnapshotContext(context.Background(), gb10DeviceID, gb10DeviceID, "cover"); !errors.Is(err, ErrDeviceOffline) {
 		t.Fatalf("offline snapshot device error = %v; want %v", err, ErrDeviceOffline)
+	}
+}
+
+func TestSnapshotRequestTargetUsesCurrentRegistration(t *testing.T) {
+	const channelID = "41000000001320000001"
+	for _, tc := range []struct {
+		name        string
+		registered  string
+		secondInput bool
+		wantDevice  bool
+	}{
+		{"single camera", "41000000001320000011", false, true},
+		{"renumbered camera", "41000000001320000042", false, true},
+		{"multi-channel camera", "41000000001320000011", true, false},
+		{"recorder with one channel", "41000000001180000011", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			device := &Device{}
+			channel := &Channel{ChannelID: channelID, device: device}
+			device.Channels.Store(channelID, channel)
+			if tc.secondInput {
+				const second = "41000000001320000002"
+				device.Channels.Store(second, &Channel{ChannelID: second, device: device})
+			}
+			target, id, err := device.snapshotRequestTarget(tc.registered, channelID)
+			var wantTarget Targeter = channel
+			wantID := channelID
+			if tc.wantDevice {
+				wantTarget, wantID = device, tc.registered
+			}
+			if err != nil || target != wantTarget || id != wantID {
+				t.Fatalf("snapshot target = %T, %q, %v; want %T, %q", target, id, err, wantTarget, wantID)
+			}
+		})
 	}
 }
 
