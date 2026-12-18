@@ -91,6 +91,7 @@ const nav: { label: string; collapsible?: boolean; items: NavItem[] }[] = [
     collapsible: true,
     items: [
       ...accessGatewayNavigation,
+      { name: "sightcore", label: "AI 分析管理", icon: Activity },
       { name: "media-servers", label: "媒体节点", icon: Server },
       { name: "open-platform", label: "开放平台", icon: KeyRound },
       { name: "system-status", label: "系统状态", icon: Activity },

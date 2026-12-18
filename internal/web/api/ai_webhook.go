@@ -30,7 +30,10 @@ type AIWebhookAPI struct {
 	limiter func(identifier string) bool
 	ai      *rpc.AIClient
 	// API 会被按值复制，互斥锁必须共享。保护手工开关的 RPC/数据库提交与单步对账。
-	taskMu         *sync.Mutex
+	taskMu          *sync.Mutex
+	legacyEventGate *sync.RWMutex
+	// 与新分析平台共享的持久切换隔离检查，所有旧任务启动路径必须经过。
+	sightcoreCheck func(context.Context, string) error
 	statusFn       func(context.Context, *protos.StatusRequest) (*protos.StatusResponse, error)
 	listChannelsFn func(context.Context, string, int) ([]*ipc.Channel, error)
 	// startCameraFn/stopCameraFn 仅覆盖 RPC 调用边界，便于验证数据库与外部任务的提交顺序。
@@ -46,13 +49,14 @@ type AIWebhookAPI struct {
 // NewAIWebhookAPI 创建 AI Webhook API 实例
 func NewAIWebhookAPI(conf *conf.Bootstrap, eventCore event.Core, ipcCore ipc.Core) AIWebhookAPI {
 	return AIWebhookAPI{
-		taskMu:    &sync.Mutex{},
-		log:       slog.With("hook", "ai"),
-		conf:      conf,
-		ai:        rpc.NewAIClient("127.0.0.1:50051"),
-		eventCore: eventCore,
-		ipcCore:   ipcCore,
-		limiter:   web.IDRateLimiter(0.2, 1, 3*time.Minute),
+		taskMu:          &sync.Mutex{},
+		legacyEventGate: &sync.RWMutex{},
+		log:             slog.With("hook", "ai"),
+		conf:            conf,
+		ai:              rpc.NewAIClient("127.0.0.1:50051"),
+		eventCore:       eventCore,
+		ipcCore:         ipcCore,
+		limiter:         web.IDRateLimiter(0.2, 1, 3*time.Minute),
 	}
 }
 
@@ -279,6 +283,11 @@ func (a *AIWebhookAPI) StartAIDetection(ctx context.Context, ch *ipc.Channel, rt
 }
 
 func (a *AIWebhookAPI) startAIDetection(ctx context.Context, ch *ipc.Channel, rtspURL string) (*protos.StartCameraResponse, error) {
+	if a.sightcoreCheck != nil {
+		if err := a.sightcoreCheck(ctx, ch.ID); err != nil {
+			return nil, err
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	if a.ai == nil && a.startCameraFn == nil {
@@ -391,6 +400,11 @@ func (a *AIWebhookAPI) extractZoneConfig(ch *ipc.Channel) []*protos.AnalysisZone
 func (a *AIWebhookAPI) ReloadAITask(ctx context.Context, ch *ipc.Channel) error {
 	a.taskMu.Lock()
 	defer a.taskMu.Unlock()
+	if a.sightcoreCheck != nil {
+		if err := a.sightcoreCheck(ctx, ch.ID); err != nil {
+			return err
+		}
+	}
 	// 区域更新后的旧快照不能重新启用已经被用户关闭的任务。
 	latest, err := a.ipcCore.GetChannel(ctx, ch.ID)
 	if err != nil {

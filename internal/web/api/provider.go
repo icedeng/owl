@@ -89,6 +89,7 @@ type Usecase struct {
 
 // NewHTTPHandler 生成Gin框架路由内容
 func NewHTTPHandler(uc *Usecase) http.Handler {
+	sightcore := prepareSightCore(uc)
 	cfg := uc.Conf.Server
 	if cfg.HTTP.JwtSecret == "" {
 		uc.Conf.Server.HTTP.JwtSecret = orm.GenerateRandomString(32)
@@ -111,6 +112,7 @@ func NewHTTPHandler(uc *Usecase) http.Handler {
 	setupEventEvidence(uc)
 	uc.Version.RecordVersion()
 	handler := setupOpenPlatform(g, uc)
+	sightcore.mount(g)
 	if uc.AccessGateway != nil {
 		mountAccessGateway(g, uc)
 		handler = &accessGatewayHandler{Handler: handler, module: uc.AccessGateway}
@@ -120,6 +122,8 @@ func NewHTTPHandler(uc *Usecase) http.Handler {
 	go func() {
 		defer close(done)
 		var workers sync.WaitGroup
+		workers.Add(1)
+		go func() { defer workers.Done(); sightcore.Run(ctx) }()
 		workers.Add(1)
 		go func() { defer workers.Done(); uc.GB28181API.captures.Run(ctx, uc.GB28181API.runCapture) }()
 		if w := uc.EventAPI.eventCore.Workflow(); w != nil {

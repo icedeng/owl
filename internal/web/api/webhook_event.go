@@ -153,6 +153,18 @@ func (w WebHookAPI) handleAIEvents(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"code": 1, "msg": "unknown camera_id"})
 		return
 	}
+	// 与持久 fence 提交串行，防止校验通过后才切换、旧事件仍然入库。
+	if w.uc != nil && w.uc.AIWebhookAPI.legacyEventGate != nil {
+		w.uc.AIWebhookAPI.legacyEventGate.RLock()
+		defer w.uc.AIWebhookAPI.legacyEventGate.RUnlock()
+	}
+	// 已接管通道的迟到旧告警不能再触发正式通知或录像。
+	if w.uc != nil && w.uc.AIWebhookAPI.sightcoreCheck != nil {
+		if err := w.uc.AIWebhookAPI.sightcoreCheck(ctx, in.CameraID); err != nil {
+			c.JSON(http.StatusConflict, gin.H{"msg": "通道已切换或隔离状态不可用，拒绝旧 AI 告警"})
+			return
+		}
+	}
 	did := channel.DID
 
 	var imagePath string

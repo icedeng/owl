@@ -10,6 +10,13 @@ services:
     command: ["./gowvp"]
     environment:
       TZ: Asia/Shanghai
+      OWL_OPEN_PLATFORM_ENABLED: "true"
+      OWL_OPEN_PLATFORM_ALLOW_HTTP: "true"
+      OWL_OPEN_PLATFORM_PUBLIC_URL: "http://121.37.88.13:15123"
+      OWL_OPEN_PLATFORM_AUDIENCE: "owl-prod3"
+      OWL_OPEN_PLATFORM_KEY_ID: "v1"
+      OWL_OPEN_PLATFORM_KEYS_FILE: /run/secrets/owl-open-platform-keyring.json
+      OWL_OPEN_PLATFORM_CALLBACK_DENY_CIDRS: "121.37.88.13/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,fc00::/7"
     ports:
       - "15123:15123/tcp"
       - "15060:15060/tcp"
@@ -24,6 +31,16 @@ services:
       - "18000:8000/udp"
       - "19000:9000/udp"
     volumes:
+      - type: bind
+        source: ${OPEN_KEYRING:?open platform keyring required}
+        target: /run/secrets/owl-open-platform-keyring.json
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./open-platform
+        target: /opt/media/bin/www/open-platform
+        read_only: true
+        bind: {create_host_path: false}
       - type: bind
         source: ${INSTANCE:?instance required}/data
         target: /opt/media/bin/configs

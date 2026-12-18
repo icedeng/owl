@@ -166,6 +166,313 @@
       ]
     },
     {
+      "id": "legacy",
+      "title": "原有第三方业务接口（旧版）",
+      "intro": "适用于已对接 v1.3.35 的服务端程序。继续使用原站点根地址和 Bearer 令牌。新应用按“快速开始”使用独立的 AK/SK 和 /openapi/v1。",
+      "blocks": [
+        {
+          "title": "先确认调用方式",
+          "paragraphs": [
+            "本节列出原文档的 40 项业务操作、登录的两个接口，以及常用云台控制。请求地址为 <当前部署开放地址> 加表中路径，不加 /web 或 /openapi/v1 前缀。仅启用旧版兼容模块的站点提供全部历史路由。",
+            "原系统账号与开放平台应用相互独立。旧接口沿用原账号权限，创建应用或分配设备不会限制已有账号。请勿向新接入方分发管理员凭据。HTTP 不加密传输，请在可信链路调用，避免将令牌、取流链接和带密码的源地址写入日志。",
+            "除公钥、登录、统计和设备专用回传外，使用 Authorization: Bearer <JWT>。JSON 请求使用 Content-Type: application/json。成功响应直接读取下表字段，列表通常返回 items 数组和 total 总数。不要套用开放平台的 data 包装。"
+          ]
+        },
+        {
+          "title": "账号登录和服务状态",
+          "columns": [
+            "方法与路径",
+            "请求与用途",
+            "响应或注意事项"
+          ],
+          "rows": [
+            [
+              "GET /login/key",
+              "无需请求体。获取登录用公钥",
+              "key 为 Base64 编码的 PEM 公钥，另有 key_id 和 oaep_seed。公钥会轮换，服务重启后重新获取。"
+            ],
+            [
+              "POST /login",
+              "将含 username、password 的 UTF-8 JSON 用 RSA-OAEP 加密，摘要和 MGF1 均用 SHA-256，标签为空。密文经标准 Base64 编码放入 data。可附 key_id，旧客户端可省略。",
+              "返回 token、user。Authorization 只加一次 Bearer 前缀。令牌到期后重新登录，改密后旧会话失效。"
+            ],
+            [
+              "GET /stats",
+              "读取服务资源统计，无请求体",
+              "cpu、mem、disk、net。"
+            ]
+          ]
+        },
+        {
+          "title": "从登录到播放",
+          "language": "http",
+          "code": "GET /login/key\n\nPOST /login\nContent-Type: application/json\n\n{\"data\":\"<Base64密文>\",\"key_id\":\"<公钥标识>\"}\n\nGET /devices?page=1&size=20\nAuthorization: Bearer <JWT>\n\nGET /channels?did=<设备内部ID>&page=1&size=20\nAuthorization: Bearer <JWT>\n\nPOST /channels/<通道内部ID>/play\nAuthorization: Bearer <JWT>",
+          "paragraphs": [
+            "ID 和国标编码均用字符串原样传递。设备列表的 id 对应通道的 did，device_id 是设备国标编码。通道列表的 id 用于播放、云台和抓拍，channel_id 是通道编码。请保留前导零。",
+            "播放成功后，选择 items 数组中的协议地址原样交给播放器。保留节点段和完整查询参数，取址过期后重新调用 play。请勿自行拼接固定地址。"
+          ]
+        },
+        {
+          "title": "设备与目录",
+          "columns": [
+            "方法与路径",
+            "请求与用途",
+            "响应或注意事项"
+          ],
+          "rows": [
+            [
+              "GET /devices",
+              "分页 page、size，筛选 key、type、is_online",
+              "items、total。显示名依次取 name、ext.name、device_id、id。key 检索自定义名称、设备编号或内部 ID。"
+            ],
+            [
+              "GET /devices/{id}",
+              "路径填设备内部 ID 或设备国标编码",
+              "设备对象，含 id、device_id、name、ext、channels、is_online。注册密码不回传。"
+            ],
+            [
+              "POST /devices",
+              "type=GB28181 时提供 device_id、name、stream_mode，可设 password。ONVIF 提供 ip、port、username、password。",
+              "返回设备对象。stream_mode 的 0、1、2 分别表示 UDP、TCP 被动、TCP 主动。"
+            ],
+            [
+              "PUT /devices/{id}",
+              "JSON 提交要修改的 name、stream_mode 等字段",
+              "返回设备对象。省略 password 保留密码，显式空字符串清除独立密码。国标编号不能原地修改。"
+            ],
+            [
+              "DELETE /devices/{id}",
+              "删除设备及关联通道，无请求体",
+              "返回删除结果。会中断关联业务，请勿自动重试。"
+            ],
+            [
+              "GET /devices/channels",
+              "分页 page、size，查询设备和下属通道",
+              "items、total。通道在各设备的 children 中，缺省时按空列表处理。"
+            ],
+            [
+              "POST /devices/{id}/catalog",
+              "向国标设备发送目录刷新请求",
+              "返回 msg。目录异步更新，稍后重新查询通道。"
+            ]
+          ]
+        },
+        {
+          "title": "通道、播放和抓拍",
+          "columns": [
+            "方法与路径",
+            "请求与用途",
+            "响应或注意事项"
+          ],
+          "rows": [
+            [
+              "GET /channels",
+              "page、size、did 或 device_id，支持 key、type、is_online、is_playing、app、stream",
+              "items、total。did 优先于 device_id，播放取 items 中的 id。"
+            ],
+            [
+              "POST /channels",
+              "type 为 RTMP 或 RTSP，传 name 和父设备内部 ID（device_id）或新设备名 device_name；流参数放 config",
+              "返回通道对象。该入口的 RTSP transport 为 0 TCP、1 UDP，与历史 /stream_proxys 相反。"
+            ],
+            [
+              "PUT /channels/{id}",
+              "按需传 name、ptztype、ext、config、app、stream",
+              "返回更新后的通道。只提交要修改的字段，避免覆盖设备目录信息。"
+            ],
+            [
+              "DELETE /channels/{id}",
+              "仅限 RTMP、RTSP，传通道内部 ID",
+              "删除通道并清理关联资源。国标目录通道由设备同步。"
+            ],
+            [
+              "POST /channels/{id}/play",
+              "传通道内部 ID，无需请求体",
+              "app、stream、items[]。可选地址字段有 ws_flv、http_flv、flv、hls、webrtc、rtsp、rtmp。代理播放票据最长 42 小时，过渡会话可能提前到期。"
+            ],
+            [
+              "POST /channels/{id}/ptz",
+              "JSON 参数 action、speed、timeout，按动作补充 preset、group 等。停止动作使用 stop。",
+              "兼容站点返回 msg。设备接受指令不代表机械动作已完成，请观察画面。"
+            ],
+            [
+              "POST /channels/{id}/snapshot",
+              "JSON 可传 within_seconds 指定缓存复用秒数，如 {\"within_seconds\":30}；按通道能力选择抓拍方式",
+              "link 为本次图片地址，另有 method、capture_id。原样读取 link，授权最长 15 分钟。"
+            ],
+            [
+              "GET /channels/{id}/snapshot",
+              "读取最新抓拍，支持旧图片请求的 URL 编码 token 参数，优先使用请求头",
+              "返回图片字节，缺少抓拍记录时尝试旧封面。无可用图片时检查资源状态。"
+            ],
+            [
+              "POST /gb28181/snapshot",
+              "仅供设备按平台下发的完整上传地址回传图片，保留 device_id、cover_key、session_id",
+              "平台校验抓拍会话和图片。第三方主动抓拍使用通道 snapshot 接口。"
+            ]
+          ]
+        },
+        {
+          "title": "检测区域与事件",
+          "columns": [
+            "方法与路径",
+            "请求与用途",
+            "响应或注意事项"
+          ],
+          "rows": [
+            [
+              "POST /channels/{id}/zones",
+              "传 name、coordinates 数值数组、color、labels 字符串数组",
+              "items 为单个区域对象。"
+            ],
+            [
+              "GET /channels/{id}/zones",
+              "读取通道检测区域",
+              "响应为区域数组。"
+            ],
+            [
+              "POST /channels/{id}/ai/enable",
+              "开启通道检测，依赖已配置的 AI 服务",
+              "检查 enabled、message 及任务实际状态。"
+            ],
+            [
+              "POST /channels/{id}/ai/disable",
+              "关闭通道检测",
+              "检查 enabled、message。"
+            ],
+            [
+              "GET /events",
+              "page、size、start_ms、end_ms，按需传 did、cid、label",
+              "返回 items、total，时间过滤使用毫秒时间戳。所有事件接口均需认证。"
+            ],
+            [
+              "GET /events/{id}",
+              "按事件 ID 查询",
+              "返回事件对象。图片相对路径见 image_path。"
+            ],
+            [
+              "PUT /events/{id}",
+              "提交 ended_at 毫秒时间戳",
+              "返回更新后的事件。"
+            ],
+            [
+              "DELETE /events/{id}",
+              "按事件 ID 删除",
+              "返回已删除事件。禁止自动重放删除请求。"
+            ],
+            [
+              "GET /events/image/{path}",
+              "使用 image_path，逐段编码并保留目录分隔符",
+              "返回图片字节。需要认证的图片由受信后端读取。"
+            ]
+          ]
+        },
+        {
+          "title": "配置、媒体节点与 ONVIF",
+          "columns": [
+            "方法与路径",
+            "请求与用途",
+            "响应或注意事项"
+          ],
+          "rows": [
+            [
+              "GET /configs/info",
+              "读取系统配置",
+              "读取 sip 等配置，不依赖响应中的明文密码。"
+            ],
+            [
+              "PUT /configs/info/sip",
+              "按需提交 host、port、id、domain、password 等字段",
+              "未提交字段保留。涉及监听、身份等需重启的变更可能被拒绝，请核对错误信息。"
+            ],
+            [
+              "GET /media_servers",
+              "分页查询媒体节点",
+              "items、total。节点密钥不回传。"
+            ],
+            [
+              "PUT /media_servers/{id}",
+              "提交节点连接配置。ports.http 与 http_port 同时提交时必须一致；保留当前 ip、hook_ip、sdp_ip",
+              "返回更新结果。其他端口不能通过该字段改写。节点使用中可能拒绝更新。"
+            ],
+            [
+              "GET /onvif/discover",
+              "发起 ONVIF 发现，按事件流读取",
+              "SSE 事件 discover、end，发现结果含地址。代理须关闭缓冲。"
+            ],
+            [
+              "GET /onvif/devices-discover",
+              "旧版 ONVIF 发现入口",
+              "与 /onvif/discover 相同，收到 end 后结束读取。"
+            ],
+            [
+              "POST /onvif",
+              "传 ip、port、username、password、name",
+              "按 ONVIF 设备新增，返回设备对象。"
+            ]
+          ]
+        },
+        {
+          "title": "历史 RTMP 推流和 RTSP 拉流",
+          "columns": [
+            "方法与路径",
+            "请求与用途",
+            "响应或注意事项"
+          ],
+          "rows": [
+            [
+              "GET /stream_pushs",
+              "page、size、key、status、app、stream、media_server_id",
+              "items、total。status 为 PUSHING 或 STOPPED，push_addrs 为推流地址数组。"
+            ],
+            [
+              "POST /stream_pushs",
+              "app、stream，可带 name、media_server_id、is_auth_enabled",
+              "返回推流对象，默认启用推流鉴权。请保护 push_addrs 中的鉴权参数。"
+            ],
+            [
+              "PUT /stream_pushs/{id}",
+              "按内部 ID 修改 name、app、stream、media_server_id、is_auth_enabled",
+              "返回推流对象。未传鉴权开关保留旧值，改变流配置可中断原流。"
+            ],
+            [
+              "DELETE /stream_pushs/{id}",
+              "传 RTMP 推流内部 ID",
+              "返回删除前的推流对象。"
+            ],
+            [
+              "GET /stream_proxys",
+              "page、size、key、app、stream、media_server_id、enabled、pulling 等",
+              "items、total。enabled 表示配置启用，pulling 表示运行状态。"
+            ],
+            [
+              "POST /stream_proxys",
+              "app、stream、source_url，可传 name、media_server_id、transport、timeout_s、enabled",
+              "返回拉流对象。此入口 transport 为 0 UDP、1 TCP，timeout_s 单位秒。启用后按需拉流。"
+            ],
+            [
+              "PUT /stream_proxys",
+              "请求体必须带原 app 和 stream 唯一定位，可修改 source_url、transport、timeout_s、enabled 等",
+              "路径不带 ID。匹配缺失或不唯一时拒绝。停用或换源会关闭旧流。"
+            ],
+            [
+              "DELETE /stream_proxys/{id}",
+              "传 RTSP 拉流内部 ID",
+              "返回删除前的拉流对象。"
+            ]
+          ]
+        },
+        {
+          "title": "兼容边界与异常处理",
+          "paragraphs": [
+            "历史 RTSP 接口保留 enabled_audio、enabled_remove_none_reader、enabled_disabled_none_reader 字段。当前媒体驱动没有逐项执行这些开关，不能据此认定已静音或已自动删除、禁用通道。",
+            "旧登录令牌只在有限的设备、通道、播放、抓拍和云台接口过渡，受原有效期和站点切换时间限制。遇到 401 请重新取公钥登录。仅自动重试安全读取，写入、云台和删除请求先核实执行结果。",
+            "400 检查参数、资源 ID 和设备状态；403 检查媒体票据或权限；404 检查资源路径；429 退避再试；503 检查维护状态或模块开关。旧版错误通常读取 msg。"
+          ]
+        }
+      ]
+    },
+    {
       "id": "signing",
       "title": "AK/SK 签名与幂等",
       "intro": "每次请求自行签名，无需登录，也无需交换通用 Access Token。",

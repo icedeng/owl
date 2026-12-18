@@ -27,6 +27,10 @@ import (
 // InstallOutbox 必须在事件提交前注册；与原事件写入共享事务，失败时一并回滚。
 func (s *Service) InstallOutbox() error {
 	return s.DB.Callback().Create().After("gorm:after_create").Before("gorm:commit_or_rollback_transaction").Register("owl:openplatform_outbox", func(tx *gorm.DB) {
+		// SightCore 按不可变宿主发布策略在原事务显式入通知 outbox。
+		if manual, ok := tx.Get("sightcore:manual_notify"); ok && manual == true {
+			return
+		}
 		if tx.Error != nil || tx.Statement.Schema == nil || tx.RowsAffected == 0 {
 			return
 		}

@@ -17,6 +17,7 @@ const router = createRouter({
       component: () => import('../layouts/AppShell.vue'),
       children: [
         ...accessGatewayRoutes,
+        { path: 'sightcore', name: 'sightcore', component: () => import('../features/sightcore/SightCoreView.vue'), meta: { title: 'AI 分析管理', group: '平台运维' } },
         { path: '', redirect: '/overview' },
         { path: 'overview', name: 'overview', component: () => import('../views/OverviewView.vue'), meta: { title: '运行总览', group: '工作台' } },
         { path: 'live', name: 'live', component: () => import('../views/LiveView.vue'), meta: { title: '实时监控', group: '视频值守' } },
