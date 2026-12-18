@@ -2,6 +2,7 @@ package sms
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"path/filepath"
@@ -122,6 +123,29 @@ func (c Core) ensureUniqueEndpoint(ctx context.Context, server *MediaServer) err
 	return nil
 }
 
+func (in *EditMediaServerInput) mergePorts(current MediaServerPorts) error {
+	if len(in.Ports) == 0 {
+		return nil
+	}
+	raw, _ := json.Marshal(current)
+	var ports map[string]int
+	if err := json.Unmarshal(raw, &ports); err != nil {
+		return err
+	}
+	for key, value := range in.Ports {
+		if key == "http" {
+			if value <= 0 || value > 65535 || in.HTTPPort != 0 && value != in.HTTPPort {
+				return reason.ErrBadRequest.WithMsg("ports.http 与 http_port 冲突或无效")
+			}
+			in.HTTPPort = value
+			continue
+		}
+		if p, ok := ports[key]; !ok || p != value {
+			return reason.ErrBadRequest.WithMsg("仅允许修改 HTTP 连接端口")
+		}
+	}
+	return nil
+}
 func (c Core) CreateMediaServer(ctx context.Context, in *AddMediaServerInput) (*MediaServer, error) {
 	c.managementMu.Lock()
 	defer c.managementMu.Unlock()
@@ -136,6 +160,9 @@ func (c Core) CreateMediaServer(ctx context.Context, in *AddMediaServerInput) (*
 		return nil, err
 	}
 	out := &MediaServer{ID: id, IP: in.IP, HookIP: in.HookIP, SDPIP: in.SDPIP, Type: in.Type, Secret: in.Secret, RTPPortRange: in.RTPPortRange}
+	if err := in.mergePorts(out.Ports); err != nil {
+		return nil, err
+	}
 	out.Ports.HTTP = in.HTTPPort
 	if in.RecordPath != nil {
 		out.RecordPath = *in.RecordPath
@@ -202,7 +229,18 @@ func (c Core) UpdateMediaServer(ctx context.Context, in *EditMediaServerInput, i
 		return nil, err
 	}
 	next := *current
-	next.IP, next.HookIP, next.SDPIP = in.IP, in.HookIP, in.SDPIP
+	if err := in.mergePorts(current.Ports); err != nil {
+		return nil, err
+	}
+	if in.IP != "" {
+		next.IP = in.IP
+	}
+	if in.Ports == nil || in.HookIP != "" {
+		next.HookIP = in.HookIP
+	}
+	if in.Ports == nil || in.SDPIP != "" {
+		next.SDPIP = in.SDPIP
+	}
 	if in.RecordPath != nil {
 		next.RecordPath = *in.RecordPath
 	}

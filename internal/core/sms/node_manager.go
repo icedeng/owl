@@ -218,6 +218,9 @@ func (n *NodeManager) Run(bc *conf.Bootstrap, serverPort int) error {
 	}
 	cfg := bc.Media
 	if driver, ok := n.drivers[ProtocolZLMediaKit].(*ZLMDriver); ok {
+		if bc.LegacyAPI.Enabled {
+			driver.legacy.Store(&bc.LegacyAPI)
+		}
 		driver.noneReaderDelaySeconds.Store(int64(cfg.StreamNoneReaderDelaySeconds))
 	}
 	setValueFn := func(ms *MediaServer) {

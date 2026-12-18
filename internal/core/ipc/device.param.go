@@ -26,6 +26,7 @@ type FindDeviceInput struct {
 }
 
 type EditDeviceInput struct {
+	patch    []byte
 	DeviceID string `json:"device_id"` // 20 位国标编号
 	Name     string `json:"name"`      // 设备名称
 	// Password 为 nil 时保留当前注册密码；非 nil 时使用传入值，空字符串表示清除设备独立密码。

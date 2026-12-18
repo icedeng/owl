@@ -217,6 +217,7 @@ type Zone struct {
 
 // StreamConfig 流配置，用于 RTMP 推流和 RTSP 拉流代理
 type StreamConfig struct {
+	LegacyPull bool `json:"legacy_pull,omitempty"`
 	// RTMP 推流配置
 	IsAuthDisabled bool      `json:"is_auth_disabled"`    // 是否禁用推流鉴权
 	Session        string    `json:"session,omitempty"`   // 推流鉴权参数（由推流客户端携带）

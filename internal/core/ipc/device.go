@@ -165,10 +165,14 @@ func (c Core) EditDevice(ctx context.Context, in *EditDeviceInput, id string) (*
 	if err != nil {
 		return nil, err
 	}
-	if dev.IsGB28181() && !validGBRTPStreamMode(in.StreamMode) {
-		return nil, reason.ErrBadRequest.SetMsg(fmt.Sprintf("invalid RTP stream mode: %d", in.StreamMode))
+	initial, err := in.merged(dev)
+	if err != nil {
+		return nil, err
 	}
-	if dev.IsGB28181() && in.DeviceID != dev.DeviceID {
+	if dev.IsGB28181() && !validGBRTPStreamMode(initial.StreamMode) {
+		return nil, reason.ErrBadRequest.SetMsg(fmt.Sprintf("invalid RTP stream mode: %d", initial.StreamMode))
+	}
+	if dev.IsGB28181() && initial.DeviceID != dev.DeviceID {
 		return nil, reason.ErrBadRequest.SetMsg("GB28181 device_id 是协议身份，不能原地修改，请删除后重新添加")
 	}
 	var editCoordinator DeviceEditCoordinator
@@ -185,6 +189,10 @@ func (c Core) EditDevice(ctx context.Context, in *EditDeviceInput, id string) (*
 	var out Device
 	if err := c.store.Device().Update(ctx, &out, func(b *Device) error {
 		before = *b
+		in, err := in.merged(b)
+		if err != nil {
+			return err
+		}
 		previousPassword := b.Password
 		if err := copier.Copy(b, in); err != nil {
 			slog.ErrorContext(ctx, "Copy", "err", err)

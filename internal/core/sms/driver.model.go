@@ -32,7 +32,7 @@ type AddStreamProxyRequest struct {
 
 	// Vhost         string  `json:"vhost"`                     // 添加的流的虚拟主机，例如__defaultVhost__
 	// RetryCount    int     `json:"retry_count"`               // 拉流重试次数，默认为-1 无限重试
-	// TimeoutSec    float32 `json:"timeout_sec"`               // 拉流超时时间，单位秒，float 类型
+	TimeoutSec float32 `json:"timeout_sec"` // 拉流超时时间，单位秒，float 类型
 	// EnableHLS     *bool   `json:"enable_hls,omitempty"`      // 是否转换成 hls-mpegts 协议
 	// EnableHLSFMP4 *bool   `json:"enable_hls_fmp4,omitempty"` // 是否转换成 hls-fmp4 协议
 	// EnableMP4     *bool   `json:"enable_mp4,omitempty"`      // 是否允许 mp4 录制

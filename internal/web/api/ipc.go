@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1310,6 +1311,12 @@ func (a IPCAPI) fillRTMPPushAddr(c *gin.Context, items []*ipc.Channel) {
 			servers[mediaServerID] = ms
 		}
 		rtmpPort := ms.Ports.RTMP
+		if l := a.uc.Conf.LegacyAPI; l.Enabled && ms.ID == sms.DefaultMediaServerID && l.PublicRTMP > 0 {
+			if u, e := url.Parse(l.PublicURL); e == nil && u.Hostname() != "" {
+				host = u.Hostname()
+			}
+			rtmpPort = l.PublicRTMP
+		}
 		if rtmpPort == 0 {
 			rtmpPort = 1935 // 默认 RTMP 端口
 		}
@@ -1377,6 +1384,10 @@ func channelMediaServerID(channel *ipc.Channel) string {
 // @Failure 400 {object} SwaggerErrorResponse
 // @Router /channels/{id} [put]
 func (a IPCAPI) editChannel(c *gin.Context, in *ipc.EditChannelInput) (any, error) {
+	if a.uc != nil && a.uc.Conf != nil && a.uc.Conf.LegacyAPI.Enabled {
+		release := ipc.LockStreamChanges()
+		defer release()
+	}
 	cid, err := a.resolveChannelParamID(c)
 	if err != nil {
 		return nil, err
@@ -1406,6 +1417,10 @@ type editChannelMediaServerInput struct {
 // @Failure 400 {object} SwaggerErrorResponse
 // @Router /channels/{id}/media_server [put]
 func (a IPCAPI) editChannelMediaServer(c *gin.Context, in *editChannelMediaServerInput) (any, error) {
+	if a.uc != nil && a.uc.Conf != nil && a.uc.Conf.LegacyAPI.Enabled {
+		release := ipc.LockStreamChanges()
+		defer release()
+	}
 	ctx := c.Request.Context()
 	channelID, err := a.resolveChannelParamID(c)
 	if err != nil {
@@ -1469,6 +1484,10 @@ func (a IPCAPI) editChannelMediaServer(c *gin.Context, in *editChannelMediaServe
 // @Failure 400 {object} SwaggerErrorResponse
 // @Router /channels [post]
 func (a IPCAPI) addChannel(c *gin.Context, in *ipc.AddChannelInput) (any, error) {
+	if a.uc != nil && a.uc.Conf != nil && a.uc.Conf.LegacyAPI.Enabled {
+		release := ipc.LockStreamChanges()
+		defer release()
+	}
 	in.Type = strings.ToUpper(in.Type)
 	if !slices.Contains([]string{ipc.TypeRTMP, ipc.TypeRTSP}, in.Type) {
 		return nil, reason.ErrBadRequest.SetMsg("仅支持 RTMP/RTSP 类型通道")
@@ -1493,6 +1512,10 @@ func (a IPCAPI) addChannel(c *gin.Context, in *ipc.AddChannelInput) (any, error)
 // @Failure 400 {object} SwaggerErrorResponse
 // @Router /channels/{id} [delete]
 func (a IPCAPI) delChannel(c *gin.Context, _ *struct{}) (any, error) {
+	if a.uc != nil && a.uc.Conf != nil && a.uc.Conf.LegacyAPI.Enabled {
+		release := ipc.LockStreamChanges()
+		defer release()
+	}
 	channelID, err := a.resolveChannelParamID(c)
 	if err != nil {
 		return nil, err
@@ -1503,9 +1526,18 @@ func (a IPCAPI) delChannel(c *gin.Context, _ *struct{}) (any, error) {
 		return nil, reason.ErrBadRequest.SetMsg("仅支持删除 RTMP/RTSP 类型通道")
 	}
 
+	return a.removeStream(c, channelID, false)
+}
+func (a IPCAPI) removeStream(c *gin.Context, channelID string, legacy bool) (any, error) {
 	coordinator := a.snapshotCoordinator()
 	coordinator.cancelTasks([]string{channelID})
-	deleted, err := a.ipc.DelChannel(c.Request.Context(), channelID)
+	var deleted *ipc.Channel
+	var err error
+	if legacy {
+		deleted, err = a.ipc.DeleteStream(c.Request.Context(), channelID)
+	} else {
+		deleted, err = a.ipc.DelChannel(c.Request.Context(), channelID)
+	}
 	if err != nil {
 		coordinator.allowTasks([]string{channelID})
 		return nil, err
@@ -1564,6 +1596,9 @@ func (a IPCAPI) play(c *gin.Context, _ *struct{}) (*playOutput, error) {
 			session = "session=" + ch.Config.Session
 		}
 	case ipc.TypeRTSP:
+		if ch.Config.LegacyPull && !ch.Config.Enabled {
+			return nil, reason.ErrBadRequest.WithMsg("拉流通道已禁用")
+		}
 		// 从 Channel 获取 RTSP 拉流代理信息
 		app = ch.App
 		if app == "" {
@@ -1611,12 +1646,18 @@ func (a IPCAPI) play(c *gin.Context, _ *struct{}) (*playOutput, error) {
 		host = h
 	}
 
+	if l := a.uc.Conf.LegacyAPI; l.Enabled && l.PublicURL != "" {
+		prefix = strings.TrimRight(l.PublicURL, "/")
+		u, _ := url.Parse(prefix)
+		host = u.Hostname()
+	}
 	playToken, err := a.uc.newPlayToken(c, smsPlayGrant{stream: appStream, app: app, mediaServerID: mediaServerID})
 	if err != nil {
 		return nil, reason.ErrServer.SetMsg("生成播放 token 失败")
 	}
 
 	item := a.uc.SMSAPI.smsCore.GetStreamLiveAddr(svr, prefix, host, app, appStream, playToken)
+	a.uc.fixedAddresses(c, ch, mediaServerID, &item)
 	out := playOutput{
 		App:    app,
 		Stream: appStream,
@@ -3169,6 +3210,9 @@ func (a IPCAPI) ptzControl(c *gin.Context, in *ptzControlInput) (any, error) {
 	if err != nil {
 		return nil, ErrDevice.SetMsg(err.Error())
 	}
+	if a.uc != nil && a.uc.Conf.LegacyAPI.Enabled {
+		return gin.H{"msg": "ok"}, nil
+	}
 	return gin.H{"msg": "设备已接受控制信令，请观察画面确认是否执行"}, nil
 }
 
@@ -3328,7 +3372,7 @@ func (a IPCAPI) refreshSnapshot(c *gin.Context, in *refreshSnapshotInput) (any, 
 	if in.WithinSeconds > 0 {
 		row, err := a.captures.Latest(c.Request.Context(), channelID)
 		if err == nil && row.CapturedAt != nil && time.Since(*row.CapturedAt) < time.Duration(in.WithinSeconds)*time.Second {
-			return gin.H{"link": web.GetBaseURL(c.Request) + "/captures/" + row.ID + "/image?token=" + c.GetString("token"), "method": "cache"}, nil
+			return gin.H{"link": a.imageLink(c, row.ID), "capture_id": row.ID, "method": "cache"}, nil
 		}
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, captureError(err)

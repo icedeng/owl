@@ -2,6 +2,7 @@
 package api
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
@@ -139,6 +140,7 @@ func sipAccessInfo(cfg conf.SIP, fallbackHost string) SIPAccessInfo {
 }
 
 type updateSIPInput struct {
+	patch []byte
 	conf.SIP
 	TLSClientCA             *string                          `json:"tls_client_ca"`
 	TLSRequireClientCert    *bool                            `json:"tls_require_client_cert"`
@@ -253,6 +255,9 @@ func (a ConfigAPI) updateSIP(_ *gin.Context, in *updateSIPInput) (gin.H, error) 
 		current = *a.sipConfig
 	}
 	next := mergeSIPUpdate(current, in)
+	if in.patch != nil && reflect.DeepEqual(current, next) {
+		return gin.H{"msg": "ok"}, nil
+	}
 	if err := conf.ValidateSIPConfig(next); err != nil {
 		return nil, reason.ErrBadRequest.WithMsg(err.Error())
 	}
@@ -371,11 +376,27 @@ func sipRestartRequiredFields(current, next conf.SIP) []string {
 	return fields
 }
 
+func (in *updateSIPInput) UnmarshalJSON(data []byte) error {
+	type input updateSIPInput
+	if err := json.Unmarshal(data, (*input)(in)); err != nil {
+		return err
+	}
+	in.patch = append([]byte(nil), data...)
+	return nil
+}
+
 func mergeSIPUpdate(current conf.SIP, in *updateSIPInput) conf.SIP {
 	if in == nil {
 		return current
 	}
 	next := in.SIP
+	if in.patch != nil {
+		type input updateSIPInput
+		v := input{SIP: current}
+		if err := json.Unmarshal(in.patch, &v); err == nil {
+			next = v.SIP
+		}
+	}
 	if in.TLSClientCA == nil {
 		next.TLSClientCA = current.TLSClientCA
 	} else {

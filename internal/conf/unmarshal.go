@@ -35,6 +35,9 @@ func SetupConfig(v any, path string) error {
 		if sections.SIP.SignalDigest == nil {
 			bootstrap.Sip.SignalDigest = DefaultConfig().Sip.SignalDigest
 		}
+		if err := bootstrap.LegacyAPI.validate(); err != nil {
+			return err
+		}
 		if err := ValidateSIPConfig(bootstrap.Sip); err != nil {
 			return err
 		}

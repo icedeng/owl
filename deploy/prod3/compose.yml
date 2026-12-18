@@ -1,0 +1,42 @@
+services:
+  owl:
+    image: owl-compat:${RELEASE:?release required}
+    platform: linux/amd64
+    pull_policy: never
+    container_name: gowvp_001_next
+    restart: unless-stopped
+    stop_grace_period: 60s
+    working_dir: /opt/media/bin
+    command: ["./gowvp"]
+    environment:
+      TZ: Asia/Shanghai
+    ports:
+      - "15123:15123/tcp"
+      - "15060:15060/tcp"
+      - "15060:15060/udp"
+      - "20000-20500:20000-20500/tcp"
+      - "20000-20500:20000-20500/udp"
+      - "10000:10000/tcp"
+      - "18080:80/tcp"
+      - "18443:443/tcp"
+      - "1554:554/tcp"
+      - "11935:1935/tcp"
+      - "18000:8000/udp"
+      - "19000:9000/udp"
+    volumes:
+      - type: bind
+        source: ${INSTANCE:?instance required}/data
+        target: /opt/media/bin/configs
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${INSTANCE:?instance required}/zlm-logs
+        target: /opt/media/bin/log
+        bind: {create_host_path: false}
+    networks: [original]
+    logging:
+      driver: json-file
+      options: {max-size: "20m", max-file: "5"}
+networks:
+  original:
+    external: true
+    name: gowvp_default

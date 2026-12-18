@@ -12,10 +12,11 @@ import (
 )
 
 type Bootstrap struct {
-	Debug        bool   `toml:"-" json:"-"`
-	BuildVersion string `toml:"-" json:"-"`
-	ConfigDir    string `toml:"-" json:"-"`
-	ConfigPath   string `toml:"-" json:"-"`
+	LegacyAPI    LegacyAPI `json:"-"`
+	Debug        bool      `toml:"-" json:"-"`
+	BuildVersion string    `toml:"-" json:"-"`
+	ConfigDir    string    `toml:"-" json:"-"`
+	ConfigPath   string    `toml:"-" json:"-"`
 	// AISecret 进程内随机 UUID，用于 Python AI 回调鉴权，重启后失效，不写配置文件
 	AISecret string `toml:"-" json:"-"`
 	// AdminSessionVersion 由有效凭据派生或从凭据文件恢复，不暴露给配置 API。

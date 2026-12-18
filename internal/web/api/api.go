@@ -109,6 +109,9 @@ func setupRouter(r *gin.Engine, uc *Usecase) {
 		corsHandler(c)
 	})
 
+	if uc.Conf.LegacyAPI.Enabled {
+		r.Use(uc.legacyEntry)
+	}
 	const staticDir = "www"
 	r.GET(staticPrefix, redirectWebRoot)
 	r.HEAD(staticPrefix, redirectWebRoot)
@@ -132,7 +135,10 @@ func setupRouter(r *gin.Engine, uc *Usecase) {
 	docs.SwaggerInfo.Version = uc.Conf.BuildVersion
 	r.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
 
-	auth := authMiddleware(uc.Conf.Server.HTTP.JwtSecret, uc.Conf.Server.HTTP.AuthURL, uc.validAdminSession)
+	auth := authMiddleware(uc.Conf.Server.HTTP.JwtSecret, uc.Conf.Server.HTTP.AuthURL, uc.validAdminSession, uc.compatibleAccess)
+	if uc.Conf.LegacyAPI.Enabled {
+		registerLegacyRoutes(r, uc.GB28181API, auth)
+	}
 	onvifserver.Register(r, uc.GB28181API.ipc, uc.SMSAPI.smsCore, uc.Conf)
 	r.Any("/health", web.WrapH(uc.getHealth))
 	r.GET("/app/metrics/api", web.WrapH(uc.getMetricsAPI))
@@ -284,6 +290,9 @@ func (uc *Usecase) proxySMS(c *gin.Context) {
 
 	path := c.Param("path")
 
+	if uc.Conf.LegacyAPI.Enabled && uc.Conf.LegacyAPI.FixedMedia {
+		path = uc.fixedMediaPath(c, path)
+	}
 	// 播放链接自行携带凭据，第三方播放器无需管理端登录态。
 	if err := uc.verifyPlayToken(c, path); err != nil {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"code": 403, "msg": err.Error()})

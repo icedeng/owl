@@ -384,11 +384,7 @@ func (a IPCAPI) captureSynchronously(c *gin.Context, requestURL string) (any, er
 	if err != nil {
 		return nil, captureError(err)
 	}
-	prefix := web.GetBaseURL(c.Request)
-	if value := c.GetHeader("X-Forwarded-Prefix"); value != "" {
-		prefix = value
-	}
-	return gin.H{"link": fmt.Sprintf("%s/captures/%s/image?token=%s", prefix, row.ID, url.QueryEscape(c.GetString("token"))), "method": row.Method, "capture_id": row.ID, "session_id": row.SessionID}, nil
+	return gin.H{"link": a.imageLink(c, row.ID), "method": row.Method, "capture_id": row.ID, "session_id": row.SessionID}, nil
 }
 
 // captureHandler 将后台任务生命周期绑定到应用退出，不绑定某一次 HTTP 请求。

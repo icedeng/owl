@@ -222,6 +222,9 @@ func (c *Core) EditChannel(ctx context.Context, in *EditChannelInput, id string)
 	// ONVIF 凭据属于设备，由 EditDevice 的协议编辑协调器负责重连。
 	var out Channel
 	if err := c.store.Channel().Update(ctx, &out, func(b *Channel) error {
+		if in.patch != nil {
+			return in.merge(b)
+		}
 		if err := copier.Copy(b, in); err != nil {
 			slog.ErrorContext(ctx, "Copy", "err", err)
 		}

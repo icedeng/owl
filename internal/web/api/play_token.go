@@ -36,7 +36,7 @@ func (uc *Usecase) newPlayToken(c *gin.Context, grant smsPlayGrant) (string, err
 			return "", errInvalidPlayToken
 		}
 	}
-	return grant.signPlayToken(uc.Conf.Server.HTTP.JwtSecret, version, time.Now().Add(42*time.Hour)), nil
+	return grant.signPlayToken(uc.Conf.Server.HTTP.JwtSecret, version, resourceExpiry(c, 42*time.Hour)), nil
 }
 
 // 授权字段均为单个路径段，可以用斜线无歧义地分隔，包括 Lalmax 的空 app。

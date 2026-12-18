@@ -16,6 +16,7 @@ type FindChannelInput struct {
 }
 
 type EditChannelInput struct {
+	patch    []byte
 	DeviceID string    `json:"device_id"` // 国标编码
 	Name     string    `json:"name"`      // 通道名称
 	PTZType  int       `json:"ptztype"`   // 云台类型

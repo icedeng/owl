@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/gowvp/owl/internal/conf"
 	"github.com/gowvp/owl/internal/notify"
 	"github.com/gowvp/owl/pkg/zlm"
 )
@@ -40,6 +41,7 @@ func splitFirstPort(rng string) (string, string, bool) {
 var _ Driver = (*ZLMDriver)(nil)
 
 type ZLMDriver struct {
+	legacy                 atomic.Pointer[conf.LegacyAPI]
 	engine                 zlm.Engine
 	noneReaderDelaySeconds atomic.Int64
 }
@@ -70,8 +72,17 @@ func (d *ZLMDriver) GetStreamLiveAddr(ctx context.Context, ms *MediaServer, http
 	out.HLS = fmt.Sprintf("%s/proxy/sms/%s/%s/%s/hls.fmp4.m3u8?token=%s", httpPrefix, mediaRoute, app, stream, token)
 	rtcPrefix := strings.Replace(strings.Replace(httpPrefix, "https", "webrtc", 1), "http", "webrtc", 1)
 	out.WebRTC = fmt.Sprintf("%s/proxy/sms/%s/index/api/webrtc?app=%s&stream=%s&type=play&token=%s", rtcPrefix, mediaRoute, app, stream, token)
-	out.RTMP = fmt.Sprintf("rtmp://%s:%d/%s/%s", host, ms.Ports.RTMP, app, stream)
-	out.RTSP = fmt.Sprintf("rtsp://%s:%d/%s/%s", host, ms.Ports.RTSP, app, stream)
+	rtmp, rtsp := ms.Ports.RTMP, ms.Ports.RTSP
+	if l := d.legacy.Load(); l != nil && ms.ID == DefaultMediaServerID {
+		if l.PublicRTMP > 0 {
+			rtmp = l.PublicRTMP
+		}
+		if l.PublicRTSP > 0 {
+			rtsp = l.PublicRTSP
+		}
+	}
+	out.RTMP = fmt.Sprintf("rtmp://%s:%d/%s/%s", host, rtmp, app, stream)
+	out.RTSP = fmt.Sprintf("rtsp://%s:%d/%s/%s", host, rtsp, app, stream)
 	return out
 }
 
@@ -147,7 +158,10 @@ func (d *ZLMDriver) Setup(ctx context.Context, ms *MediaServer, webhookURL strin
 	// 剩余端口(start+1..end)下发给 rtp_proxy.port_range, GB28181 随机收流自动避开首端口。
 	portRange := ms.RTPPortRange
 	rtcPort := ""
-	if p, rest, ok := splitFirstPort(ms.RTPPortRange); ok {
+	if l := d.legacy.Load(); l != nil && ms.ID == DefaultMediaServerID && l.RTCPort > 0 {
+		rtcPort = strconv.Itoa(l.RTCPort)
+		portRange = l.RTPRange
+	} else if p, rest, ok := splitFirstPort(ms.RTPPortRange); ok {
 		rtcPort = p
 		portRange = rest
 		slog.Info("ZLM 将 rtc 端口合并到 RTP 段首位",
@@ -318,6 +332,10 @@ func (d *ZLMDriver) CloseStreams(ctx context.Context, ms *MediaServer, req *zlm.
 
 func (d *ZLMDriver) AddStreamProxy(ctx context.Context, ms *MediaServer, req *AddStreamProxyRequest) (*zlm.AddStreamProxyResponse, error) {
 	engine := d.withConfig(ms)
+	timeout := req.TimeoutSec
+	if timeout <= 0 {
+		timeout = PullTimeoutMs / 1000
+	}
 	return engine.AddStreamProxy(zlm.AddStreamProxyRequest{
 		Vhost:         "__defaultVhost__",
 		App:           req.App,
@@ -325,7 +343,7 @@ func (d *ZLMDriver) AddStreamProxy(ctx context.Context, ms *MediaServer, req *Ad
 		URL:           req.URL,
 		RTPType:       req.RTPType,
 		RetryCount:    3,
-		TimeoutSec:    PullTimeoutMs / 1000,
+		TimeoutSec:    timeout,
 		EnableHLSFMP4: new(true),
 		EnableAudio:   new(true),
 		EnableRTSP:    new(true),
