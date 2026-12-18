@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
-import { ChevronLeft, ChevronRight, Clock3, LoaderCircle, RefreshCw, Search } from '@lucide/vue'
+import ListPagination from './ListPagination.vue'
+import { DEFAULT_PAGE_SIZE } from '../utils/pagination'
+import { onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { Clock3, LoaderCircle, RefreshCw, Search } from '@lucide/vue'
 import { api, errorMessage, typeLabel } from '../services/api'
 import type { CaptureSchedulePage } from '../types/api'
 import { formatDate } from '../utils/format'
@@ -9,12 +11,9 @@ const result = shallowRef<CaptureSchedulePage>({ items: [], total: 0, device_cou
 const query = ref('')
 const appliedQuery = ref('')
 const page = ref(1)
-const size = ref(20)
+const size = ref(DEFAULT_PAGE_SIZE)
 const loading = ref(false)
 const error = ref('')
-const pages = computed(() => Math.max(1, Math.ceil(result.value.total / size.value)))
-const start = computed(() => result.value.items.length ? (page.value - 1) * size.value + 1 : 0)
-const end = computed(() => Math.min(result.value.total, (page.value - 1) * size.value + result.value.items.length))
 let sequence = 0
 
 async function load() {
@@ -25,10 +24,6 @@ async function load() {
     const { data } = await api.captureSchedules({ page: page.value, size: size.value, key: appliedQuery.value })
     if (current !== sequence) return
     result.value = data
-    if (page.value > pages.value) {
-      page.value = pages.value
-      void load()
-    }
   } catch (cause) {
     if (current === sequence) error.value = errorMessage(cause, '定时抓拍设备读取失败，请重试')
   } finally {
@@ -42,13 +37,7 @@ function search() {
   void load()
 }
 function changePage(value: number) {
-  if (loading.value || value < 1 || value > pages.value) return
   page.value = value
-  result.value = { ...result.value, items: [] }
-  void load()
-}
-function changeSize() {
-  page.value = 1
   result.value = { ...result.value, items: [] }
   void load()
 }
@@ -86,10 +75,7 @@ onBeforeUnmount(() => { sequence += 1 })
         </tbody>
       </table>
     </div>
-    <nav v-if="result.total" class="schedule-pagination" aria-label="定时抓拍设备分页">
-      <div><span v-if="result.items.length">第 {{ start }}–{{ end }} 项，共 {{ result.total }} 项</span><label>每页<select v-model.number="size" class="select" :disabled="loading" aria-label="每页计划数量" @change="changeSize"><option :value="20">20 项</option><option :value="50">50 项</option><option :value="100">100 项</option></select></label></div>
-      <div><button class="btn" type="button" :disabled="loading || page <= 1" aria-label="上一页" @click="changePage(page - 1)"><ChevronLeft aria-hidden="true" /></button><span>第 {{ page }} / {{ pages }} 页</span><button class="btn" type="button" :disabled="loading || page >= pages" aria-label="下一页" @click="changePage(page + 1)"><ChevronRight aria-hidden="true" /></button></div>
-    </nav>
+    <ListPagination v-model:size="size" label="定时抓拍设备分页" :page="page" :total="result.total" :disabled="loading" @change="changePage" />
   </div>
 </template>
 
@@ -114,8 +100,4 @@ onBeforeUnmount(() => { sequence += 1 })
 .schedule-empty { display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 12px; min-height: 220px; color: var(--muted); text-align: center; font-size: 13px; }
 .schedule-empty svg { width: 28px; height: 28px; }
 .schedule-empty strong { color: var(--ink-strong); }
-.schedule-pagination, .schedule-pagination > div, .schedule-pagination label { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
-.schedule-pagination { justify-content: space-between; margin-top: 20px; font-size: 12px; color: var(--muted); }
-.schedule-pagination .select { width: auto; }
-@media (max-width: 640px) { .schedule-pagination { align-items: flex-start; gap: 16px; } }
 </style>

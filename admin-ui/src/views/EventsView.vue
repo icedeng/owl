@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import ListPagination from '../components/ListPagination.vue'
+import { DEFAULT_PAGE_SIZE, pageSizeFromQuery } from '../utils/pagination'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Camera, ChevronLeft, ChevronRight, Clapperboard, LayoutGrid, ListFilter, LoaderCircle, Play, RefreshCcw, Rows3, Search, Settings2, ShieldAlert } from '@lucide/vue'
+import { Camera, Clapperboard, LayoutGrid, ListFilter, LoaderCircle, Play, RefreshCcw, Rows3, Search, Settings2, ShieldAlert } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import RemoteChannelSelect from '../components/RemoteChannelSelect.vue'
 import ModalDialog from '../components/ModalDialog.vue'
@@ -18,14 +20,12 @@ type Presentation = 'cards' | 'table'
 const presentation = ref<Presentation>(readPresentation())
 const view = ref('events'), query = ref(''), source = ref('all'), period = ref('all'), status = ref('pending')
 const device = ref('all'), channel = ref('all'), evidence = ref(''), policyDevice = ref('all')
-const page = ref(1), size = ref(20), jumpPage = ref(1), total = ref(0)
+const page = ref(1), size = ref(DEFAULT_PAGE_SIZE), total = ref(0)
 const events = ref<ApiEvent[]>([]), loading = ref(false), loadError = ref('')
 const selected = ref<number[]>([]), selectedId = ref(0), autoRefresh = ref(true), imageErrors = ref(new Set<number>())
 const refreshing = ref(false), lastRefreshedAt = ref(''), pageVisible = ref(document.visibilityState !== 'hidden')
 const bulkItems = ref<ApiEvent[]>([]), bulkStatus = ref<EventStatus>('processing'), bulkNote = ref(''), bulkSaving = ref(false), bulkError = ref('')
 let loadSequence = 0, timer: number | undefined
-const pageCount = computed(() => Math.max(1, Math.ceil(total.value / size.value)))
-const pageNumbers = computed(() => Array.from({ length: Math.min(5, pageCount.value) }, (_, i) => Math.min(Math.max(1, page.value - 2), Math.max(1, pageCount.value - 4)) + i))
 const chosen = computed(() => events.value.filter(item => selected.value.includes(item.id)))
 const isClosed = (item: ApiEvent) => item.status === 'resolved' || item.status === 'ignored'
 const canBatch = computed(() => chosen.value.length > 0 && (chosen.value.every(isClosed) || chosen.value.every(item => !isClosed(item))))
@@ -61,7 +61,6 @@ async function load(silent = false) {
   if (sequence !== loadSequence || (silent && !canAutoRefresh.value)) return
   events.value = data.items || []; total.value = data.total || 0; selected.value = []; imageErrors.value = new Set()
   lastRefreshedAt.value = new Date().toLocaleTimeString('zh-CN', { hour12: false })
-  if (page.value > pageCount.value) { navigate(pageCount.value); return }
  } catch (cause) { if (sequence === loadSequence) loadError.value = errorMessage(cause, '事件加载失败，请重试') }
  finally { if (sequence === loadSequence) { loading.value = false; refreshing.value = false } }
 }
@@ -79,7 +78,6 @@ function navigate(nextPage = 1) {
  else void router.replace({ query: params })
 }
 function applyFilters() { navigate(1) }
-function changePage(value: number) { if (loading.value || value < 1 || value > pageCount.value) return; navigate(value) }
 function resetFilters() { query.value = ''; source.value = 'all'; period.value = 'all'; device.value = 'all'; channel.value = 'all'; evidence.value = ''; navigate(1) }
 function changeView(value: string) { view.value = value; navigate(page.value) }
 function showPolicy(did: string) { selectedId.value = 0; policyDevice.value = did; view.value = 'policies'; navigate(page.value) }
@@ -112,7 +110,7 @@ function restore() {
  status.value = q.status === 'all' ? '' : ['pending', 'processing', 'resolved', 'ignored'].includes(String(q.status)) ? String(q.status) : 'pending'
  device.value = String(q.did || 'all'); channel.value = String(q.cid || 'all')
  evidence.value = ['image', 'video', 'failed'].includes(String(q.evidence)) ? String(q.evidence) : ''
- page.value = Math.max(1, Math.min(1000000, Math.trunc(Number(q.page)) || 1)); size.value = [20, 50, 100].includes(Number(q.size)) ? Number(q.size) : 20; jumpPage.value = page.value
+ page.value = Math.max(1, Math.min(1000000, Math.trunc(Number(q.page)) || 1)); size.value = pageSizeFromQuery(q.size)
  policyDevice.value = String(q.policy_device || q.did || 'all')
  if (q.event && Number(q.event) > 0) selectedId.value = Number(q.event)
  if (view.value === 'events') void load()
@@ -158,7 +156,7 @@ onBeforeUnmount(() => {
      <EventPreviewCard v-for="item in events" :key="item.id" :item="item" :selected="selected.includes(item.id)" :image-failed="imageErrors.has(item.id)" @open="selectedId = $event" @select="selectEvent" @image-error="imageErrors.add($event)" />
     </div>
      <div v-if="loading" class="empty-state" role="status"><LoaderCircle class="mx-auto h-6 w-6 animate-spin" />正在加载事件…</div><div v-else-if="!loadError && !events.length" class="empty-state empty-action"><ListFilter /><strong>{{ status === 'pending' ? '当前没有待处理事件' : '没有符合条件的事件' }}</strong><span>可切换处理状态、调整设备或时间范围查看历史记录。</span><button v-if="hasFilters" class="btn" @click="resetFilters">清除筛选</button><button v-else-if="status" class="btn" @click="status = ''; applyFilters()">查看全部事件</button></div>
-    <nav class="pagination event-pagination" aria-label="事件分页"><label>每页 <select v-model.number="size" class="select" :disabled="loading" aria-label="每页事件条数" @change="navigate(1)"><option :value="20">20 条</option><option :value="50">50 条</option><option :value="100">100 条</option></select></label><div class="event-page-controls"><button class="page-btn" :disabled="loading || page <= 1" aria-label="上一页" @click="changePage(page - 1)"><ChevronLeft /></button><button v-for="value in pageNumbers" :key="value" class="page-btn" :class="{ active: value === page }" :aria-current="value === page ? 'page' : undefined" :disabled="loading" @click="changePage(value)">{{ value }}</button><button class="page-btn" :disabled="loading || page >= pageCount" aria-label="下一页" @click="changePage(page + 1)"><ChevronRight /></button><span>第 {{ page }} / {{ pageCount }} 页</span><form class="event-jump" @submit.prevent="changePage(jumpPage)"><label class="sr-only" for="event-jump-page">跳转页码</label><input id="event-jump-page" v-model.number="jumpPage" class="input" type="number" min="1" :max="pageCount" required :disabled="loading"><button class="btn btn-sm" :disabled="loading">跳转</button></form></div></nav>
+    <ListPagination v-model:size="size" label="事件分页" :page="page" :total="total" :disabled="loading" @change="navigate" />
    </section>
   </template>
   <EventDetailDialog :event-id="selectedId" @close="selectedId = 0" @processed="load()" @policy="showPolicy"/>
@@ -208,15 +206,9 @@ onBeforeUnmount(() => {
 .event-evidence-status .evidence-failed { color: var(--red); }
 .event-thumb { width: 52px; height: 40px; flex-shrink: 0; padding: 0; background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; cursor: pointer; }
 .event-thumb img { width: 100%; height: 100%; object-fit: cover; }
-.event-pagination, .event-page-controls, .event-pagination > label, .event-jump { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.event-pagination { justify-content: space-between; padding: 14px; }
-.event-pagination .select { width: auto; }
-.event-jump { margin-left: 8px; }
-.event-jump .input { width: 68px; }
-.page-btn.active { color: var(--blue); background: var(--blue-soft); border-color: var(--blue); }
 .policy-selector { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding-bottom: 20px; margin-bottom: 20px; border-bottom: 1px solid var(--line); }
 .bulk-form { padding: 20px; display: grid; gap: 16px; }
 .bulk-form p { margin: 0; color: var(--muted); font-size: 13px; }
 .bulk-form textarea { height: auto; min-height: 100px; padding: 10px; resize: vertical; }
-@media(max-width: 640px) { .event-filters { align-items: stretch; } .event-filters > *, .event-filters > .select { flex: 1 1 100%; max-width: none; width: 100%; } .event-search { min-width: 0; } .event-filters > .remote-select { min-width: 0; flex-basis: 100%; } .event-presentation-switch .btn, .event-select-all { min-height: 44px; } .event-status-nav button { min-height: 44px; padding-inline: 10px; } .event-pagination { align-items: flex-start; gap: 14px; } .event-list-summary .section-note { display: block; } .event-main-nav button { min-height: 44px; } }
+@media(max-width: 640px) { .event-filters { align-items: stretch; } .event-filters > *, .event-filters > .select { flex: 1 1 100%; max-width: none; width: 100%; } .event-search { min-width: 0; } .event-filters > .remote-select { min-width: 0; flex-basis: 100%; } .event-presentation-switch .btn, .event-select-all { min-height: 44px; } .event-status-nav button { min-height: 44px; padding-inline: 10px; } .event-list-summary .section-note { display: block; } .event-main-nav button { min-height: 44px; } }
 </style>

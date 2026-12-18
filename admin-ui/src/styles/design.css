@@ -267,8 +267,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .remote-select-state { min-height: 72px; display: flex; align-items: center; justify-content: center; gap: 7px; padding: 12px; color: var(--muted); font-size: 12px; text-align: center; }
 .remote-select-state.error { color: var(--red); }
 .remote-select-state button { min-height: 36px; padding: 0 9px; color: var(--red); background: white; border: 1px solid #efc8cc; border-radius: 7px; font-weight: 700; cursor: pointer; }
-.remote-select-more { width: 100%; min-height: 40px; display: flex; align-items: center; justify-content: center; gap: 6px; color: var(--blue); background: #f8fbff; border: 0; border-top: 1px solid var(--line); font-size: 11px; font-weight: 700; cursor: pointer; }
-.remote-select-more:disabled { cursor: wait; opacity: .65; }
 .input { width: min(235px, 100%); padding: 0 11px 0 34px; }
 .input.plain { padding-left: 11px; }
 .select { padding: 0 34px 0 10px; }
@@ -344,13 +342,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .row-title strong, .row-title small { display: block; }
 .row-title strong { color: var(--ink-strong); font-size: 11px; }
 .row-title small { margin-top: 2px; color: var(--muted); font-size: 8px; }
-.pagination { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; color: var(--muted); border-top: 1px solid var(--line); font-size: 9px; gap: 8px; flex-wrap: wrap; }
-.pages { display: flex; gap: 5px; }
-.page-btn { width: 28px; height: 28px; background: white; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
-.page-btn:disabled { color: var(--muted-2); background: var(--panel-2); cursor: not-allowed; opacity: .65; }
-.page-btn svg { width: 14px; height: 14px; margin: auto; }
-.pagination-actions { display: inline-flex; align-items: center; gap: 8px; }
-.page-btn.active { color: white; background: var(--blue); border-color: var(--blue); }
 .empty-state { padding: 36px 18px; color: var(--muted); text-align: center; font-size: 11px; }
 .empty-action { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 176px; }
 .empty-action.compact { min-height: 132px; padding-block: 24px; }
@@ -433,7 +424,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .live-layout { display: grid; grid-template-columns: 250px minmax(0, 1fr) 280px; align-items: start; gap: 12px; }
 .resource-panel, .control-panel { min-width: 0; padding: 14px; }
 .resource-tree { display: grid; gap: 4px; }
-.resource-load-more { width: 100%; justify-content: center; margin-top: 8px; }
 .tree-group { width: 100%; min-height: 34px; display: grid; grid-template-columns: minmax(0, 1fr) auto 16px; align-items: center; gap: 7px; margin-top: 4px; padding: 0 7px; color: #526078; background: var(--panel-2); border: 1px solid transparent; border-radius: 7px; font-size: 11px; font-weight: 700; text-align: left; cursor: pointer; }
 .tree-group:hover, .tree-group:focus-visible { color: var(--blue); background: var(--blue-soft); border-color: #d3e3f7; }
 .tree-group span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1077,9 +1067,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .toolbar > .remote-select { width: 100%; min-width: 0; }
   .toolbar > .remote-select .remote-select-trigger { min-height: 44px; }
   .toolbar > .remote-select .remote-select-popover { right: auto; left: 0; width: 100%; }
-  .pagination { align-items: stretch; flex-direction: column; gap: 10px; }
-  .pagination-actions { justify-content: space-between; }
-  .pagination .page-btn { width: 44px; height: 44px; }
   .page-head .head-actions input[type="date"] { min-height: 44px; font-size: 16px; }
   .overview-actions { grid-template-columns: 1fr 1fr; }
   .overview-action { grid-template-columns: 24px minmax(0, 1fr); padding: 12px; }
@@ -1115,7 +1102,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .gb-device-data-table .device-row-actions { width: 100%; justify-self: stretch; padding: 4px; }
   .gb-device-data-table .device-row-action { width: 44px; height: 44px; }
   .gb-device-data-table .device-row-detail { min-height: 44px; flex: 1; justify-content: center; font-size: 12px; }
-  .pagination { align-items: flex-start; flex-direction: column; gap: 4px; }
   .device-command-header { padding: 15px; }
   .device-command-identity { align-items: flex-start; }
   .device-command-icon { display: none; }
@@ -1269,11 +1255,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 @media (max-width: 640px), (pointer: coarse) {
   :root { --control-height: 44px; --control-small: 44px; --topbar-height: 56px; }
   .nav-link, .nav-group-toggle, .user-menu-item, .settings-nav a, .settings-nav button,
-  .segmented button, .remote-select-more { min-height: var(--touch-target); }
-  .icon-btn, .page-back-btn, .more-btn, .device-row-action, .page-btn, .password-toggle { width: var(--touch-target); height: var(--touch-target); }
+  .segmented button { min-height: var(--touch-target); }
+  .icon-btn, .page-back-btn, .more-btn, .device-row-action, .password-toggle { width: var(--touch-target); height: var(--touch-target); }
   .user-chip, .remote-select-option, .device-row-detail, .tree-item, .tree-group { min-height: var(--touch-target); }
   .btn, .input, .select { min-height: var(--touch-target); }
-  .remote-select-search, .remote-select-more { flex-shrink: 0; }
+  .remote-select-search { flex-shrink: 0; }
   .service-pill { height: var(--touch-target); }
 }
 
@@ -1289,8 +1275,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .toolbar { align-items: stretch; }
   .toolbar > .field, .toolbar > .select, .toolbar > .select-control { flex: 1 1 100%; }
   .toolbar > .section-note { width: 100%; }
-  .pagination { gap: 10px; }
-  .pagination-actions { width: 100%; flex-wrap: wrap; }
   .modal-backdrop { padding: 12px; }
   .modal { max-height: calc(100dvh - 24px); padding: 14px; }
   .modal-foot > .btn { flex: 1; }
@@ -1334,9 +1318,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .gb-device-page .device-row-action, .device-channel-table .device-row-action { color: var(--blue); background: transparent; border: 0; border-radius: var(--radius-sm); }
 .gb-device-page .device-row-action:hover, .device-channel-table .device-row-action:hover { background: var(--blue-soft); }
 .gb-device-page a.device-row-action svg, .device-channel-table a.device-row-action svg { width: 20px; height: 20px; }
-.gb-device-page .page-btn, .device-detail-page .page-btn { background: transparent; border: 0; }
-.gb-device-page .page-btn:hover:not(:disabled), .device-detail-page .page-btn:hover:not(:disabled) { color: var(--blue); background: var(--blue-soft); }
-.gb-device-page .page-btn svg, .device-detail-page .page-btn svg { width: 20px; height: 20px; }
 .resource-state-note { max-width: 180px; }
 .device-registration-alert { margin-top: 12px; }
 .device-delete-action { color: var(--red); }
@@ -1447,7 +1428,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .channel-records-table { width: 100%; }
 .channel-records-table th:last-child, .channel-records-table td:last-child { padding-right: 16px; }
 .channel-records-table .row-actions { justify-content: flex-end; gap: 8px; }
-.record-list-pagination { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding-top: 12px; color: var(--muted); font-size: 12px; }
 .device-record-browser { display: grid; grid-template-columns: 268px minmax(0, 1fr); gap: 20px; }
 .device-record-calendar { min-width: 0; padding-right: 20px; border-right: 1px solid var(--line); }
 .record-calendar-month { display: flex; align-items: center; gap: 4px; margin-bottom: 10px; }

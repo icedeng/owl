@@ -344,7 +344,7 @@ onBeforeUnmount(() => {
         <div class="top-actions">
           <RouterLink
             class="icon-btn notification-btn relative"
-            :to="{ name: 'events', query: { status: 'pending', page: '1', size: '20' } }"
+            :to="{ name: 'events', query: { status: 'pending', page: '1' } }"
             :aria-label="`通知：${eventNoticeLabel}，查看待处理事件`"
             :title="eventNoticeLabel"
           >

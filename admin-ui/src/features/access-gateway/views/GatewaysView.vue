@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ListPagination from '../../../components/ListPagination.vue'
+import { DEFAULT_PAGE_SIZE } from '../../../utils/pagination'
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { ArrowRight, Plus, RefreshCw, Search, Network, ShieldAlert } from '@lucide/vue'
@@ -10,19 +12,19 @@ import type { Gateway, Operation, Page } from '../types'
 import GatewayEditor from '../components/GatewayEditor.vue'
 import { useVisiblePoll } from '../composables/useVisiblePoll'
 import { errorMessage } from '../../../services/api'
+const pageSize = ref(DEFAULT_PAGE_SIZE)
 const data = shallowRef<Page<Gateway>>(); const error = ref(''); const loading = ref(false); const showEditor = ref(false)
 const q = ref(''); const group = ref(''); const admin = ref(''); const connection = ref(''); const health = ref(''); const sort = ref('name'); const page = ref(1)
 const { refresh } = useVisiblePoll(async signal => {
   loading.value = true
-  try { const result = await gatewayAPI.list({ q: q.value, group: group.value, admin_state: admin.value, connection_state: connection.value, health_state: health.value, sort: sort.value, page: page.value, size: 20 }, signal); if (!signal.aborted) { data.value = result; error.value = '' } }
+  try { const result = await gatewayAPI.list({ q: q.value, group: group.value, admin_state: admin.value, connection_state: connection.value, health_state: health.value, sort: sort.value, page: page.value, size: pageSize.value }, signal); if (!signal.aborted) { data.value = result; error.value = '' } }
   catch (e) { if (!signal.aborted) error.value = errorMessage(e) } finally { if (!signal.aborted) loading.value = false }
 })
 const hasFilters = computed(() => !!(q.value || group.value || admin.value || connection.value || health.value))
-const pageCount = computed(() => Math.max(1, Math.ceil((data.value?.total || 0) / 20)))
 function resetFilters() { q.value = ''; group.value = ''; admin.value = ''; connection.value = ''; health.value = '' }
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 watch([q, group, admin, connection, health, sort], () => { page.value = 1; clearTimeout(searchTimer); searchTimer = setTimeout(() => void refresh(), 250) })
-watch(page, () => void refresh())
+function changePage(value: number) { page.value = value; void refresh() }
 onBeforeUnmount(() => clearTimeout(searchTimer))
 function saved(_result: Gateway | Operation) { void refresh() }
 </script>
@@ -45,7 +47,7 @@ function saved(_result: Gateway | Operation) { void refresh() }
         <select v-model="health" class="select" aria-label="健康状态"><option value="">全部健康状态</option><option v-for="(label, value) in healthStates" :key="value" :value="value">{{ label }}</option></select>
         <button v-if="hasFilters" class="btn btn-ghost" @click="resetFilters">重置筛选</button>
       </div>
-      <div class="gateway-list-meta"><span>{{ data ? `共 ${data.total} 个网关` : '正在读取网关' }}</span><label>排序<select v-model="sort" class="select" aria-label="排序方式"><option value="name">名称</option><option value="device_total">设备数</option><option value="device_online">在线设备数</option><option value="last_seen_at">最近上报</option><option value="created_at">创建时间</option></select></label></div>
+      <div class="gateway-list-meta"><span v-if="data">更新于 {{ formatDate(data.sampled_at) }}<span v-if="data.stale" class="gateway-warning"> · 数据已过期</span></span><span v-else>正在读取网关</span><label>排序<select v-model="sort" class="select" aria-label="排序方式"><option value="name">名称</option><option value="device_total">设备数</option><option value="device_online">在线设备数</option><option value="last_seen_at">最近上报</option><option value="created_at">创建时间</option></select></label></div>
       <div v-if="!data && loading" class="empty-state gateway-empty" role="status">正在读取接入网关…</div>
       <div v-else-if="!data || !data.items.length" class="empty-state gateway-empty">
         <Network aria-hidden="true" />
@@ -68,7 +70,7 @@ function saved(_result: Gateway | Operation) { void refresh() }
           </tr></tbody>
         </table>
       </div>
-      <footer v-if="data" class="gateway-pagination"><span>更新于 {{ formatDate(data.sampled_at) }}<span v-if="data.stale" class="gateway-warning"> · 数据已过期</span></span><div class="pagination-actions"><button class="btn btn-sm" :disabled="loading || page === 1" @click="page--">上一页</button><span>第 {{ page }} / {{ pageCount }} 页</span><button class="btn btn-sm" :disabled="loading || page >= pageCount" @click="page++">下一页</button></div></footer>
+      <ListPagination v-if="data" v-model:size="pageSize" label="接入网关分页" :page="page" :total="data.total" :disabled="loading" @change="changePage" />
     </section>
     <p class="gateway-note">网关通过 WSS 接入平台。管理状态、连接状态与健康状态分别反映启停配置、控制连接和实际运行情况。</p>
     <GatewayEditor v-if="showEditor" @close="showEditor = false" @saved="saved" />
@@ -85,8 +87,7 @@ function saved(_result: Gateway | Operation) { void refresh() }
 .gateway-table th { padding: 10px 14px; background: var(--panel-2); color: var(--muted); font-weight: 500; white-space: nowrap; }.gateway-table td { padding: 10px 14px; border-top: 1px solid var(--line); vertical-align: middle; }.gateway-table tr:hover td { background: var(--panel-2); }
 .gateway-name { color: var(--blue); font-weight: 500; overflow-wrap: anywhere; }.gateway-table small { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }.gateway-table td:first-child { min-width: 150px; }.gateway-states { display: flex; flex-wrap: wrap; gap: 5px; min-width: 165px; }.gateway-table td:nth-child(3) { min-width: 190px; }
 .gateway-muted { color: var(--muted); }.gateway-warning, .gateway-table small.gateway-warning { color: var(--amber); }.gateway-table small.gateway-error { color: var(--red); max-width: 320px; }
-.gateway-pagination { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; padding: 12px 14px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .gateway-empty { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 44px 20px; font-size: 13px; }.gateway-empty > svg { width: 28px; height: 28px; color: var(--muted); }.gateway-empty strong { color: var(--ink-strong); font-size: 14px; font-weight: 500; }.gateway-empty p { margin: 0; max-width: 440px; line-height: 1.7; }.gateway-note { margin: 12px 0 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
 @media (max-width: 900px) { .gateway-table, .gateway-table tbody, .gateway-table tr { display: block; }.gateway-table thead { display: none; }.gateway-table tr { padding: 12px 14px; border-top: 1px solid var(--line); }.gateway-table td { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 5px 12px; padding: 6px 0; border: 0; overflow-wrap: anywhere; }.gateway-table td::before { content: attr(data-label); grid-column: 1; color: var(--muted); }.gateway-cell { min-width: 0; }.gateway-table small { margin: 0; }.gateway-table .gateway-error { max-width: none; } }
-@media (max-width: 640px) { .gateway-search { max-width: none; flex-basis: 100%; }.gateway-toolbar > .input, .gateway-toolbar > .select { flex: 1 1 calc(50% - 8px); min-width: 0; width: 100%; }.gateway-pagination { align-items: stretch; flex-direction: column; }.pagination-actions { justify-content: space-between; }.gateway-page .btn, .gateway-page .input, .gateway-page .select { min-height: 44px; } }
+@media (max-width: 640px) { .gateway-search { max-width: none; flex-basis: 100%; }.gateway-toolbar > .input, .gateway-toolbar > .select { flex: 1 1 calc(50% - 8px); min-width: 0; width: 100%; }.gateway-page .btn, .gateway-page .input, .gateway-page .select { min-height: 44px; } }
 </style>

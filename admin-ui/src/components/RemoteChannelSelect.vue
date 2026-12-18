@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ListPagination from "./ListPagination.vue";
+import { DEFAULT_PAGE_SIZE } from "../utils/pagination";
 import {
   computed,
   nextTick,
@@ -44,7 +46,6 @@ const popoverStyle = ref<Record<string, string>>({});
 const searchInput = ref<HTMLInputElement | null>(null);
 const open = ref(false);
 const loading = ref(false);
-const loadingMore = ref(false);
 const loadError = ref("");
 const query = ref("");
 const options = shallowRef<SelectableItem[]>([]);
@@ -52,7 +53,8 @@ const selectedCache = shallowRef<SelectableItem | null>(null);
 const total = ref(0);
 const page = ref(1);
 const activeIndex = ref(-1);
-const pageSize = 30;
+const pageSize = ref(DEFAULT_PAGE_SIZE);
+let legacyItems: SelectableItem[] | undefined;
 const baseId = useId();
 const listboxId = `${baseId}-listbox`;
 let searchTimer: number | undefined;
@@ -67,7 +69,6 @@ const selectedLabel = computed(() => {
   const item = selected.value;
   return item?.name || (item ? itemIdentifier(item) : "") || props.modelValue || props.placeholderLabel;
 });
-const canLoadMore = computed(() => page.value * pageSize < total.value);
 const resourceLabel = computed(() => props.resource === "device" ? "设备" : "通道");
 
 function itemIdentifier(item: SelectableItem) {
@@ -94,27 +95,25 @@ function matchesQuery(item: SelectableItem) {
     .includes(key);
 }
 
-function mergeOptions(items: SelectableItem[], reset: boolean) {
-  const selectedItem = selected.value;
-  const source = reset ? items : [...options.value, ...items];
-  if (selectedItem && !source.some((item) => item.id === selectedItem.id)) {
-    source.unshift(selectedItem);
-  }
-  options.value = [
-    ...new Map(source.map((item) => [item.id, item])).values(),
-  ];
+function showLegacyPage(requestedPage: number, items: SelectableItem[]) {
+  const start = (requestedPage - 1) * pageSize.value;
+  options.value = items.slice(start, start + pageSize.value);
+  total.value = items.length;
+  page.value = requestedPage;
+  activeIndex.value = options.value.length ? 0 : -1;
 }
 
-async function load(reset = true) {
+async function load(requestedPage = 1) {
   const sequence = ++loadSequence;
-  const requestedPage = reset ? 1 : page.value + 1;
-  if (reset) loading.value = true;
-  else loadingMore.value = true;
+  if (legacyItems) return showLegacyPage(requestedPage, legacyItems);
+  loading.value = true;
+  activeIndex.value = -1;
+  options.value = [];
   loadError.value = "";
   try {
     const params = {
       page: requestedPage,
-      size: pageSize,
+      size: pageSize.value,
       key: query.value.trim() || undefined,
       type: props.type || undefined,
     };
@@ -124,7 +123,6 @@ async function load(reset = true) {
     if (sequence !== loadSequence) return;
     const rawItems = (response.data?.items || []) as SelectableItem[];
     if (
-      reset &&
       props.resource === "device" &&
       props.type &&
       rawItems.some((item) => !matchesType(item))
@@ -133,15 +131,10 @@ async function load(reset = true) {
         key: query.value.trim() || undefined,
       });
       if (sequence !== loadSequence) return;
-      const legacyItems = legacy.items.filter(matchesType).filter(matchesQuery);
-      mergeOptions(legacyItems, true);
-      total.value = legacyItems.length;
-      page.value = 1;
-      activeIndex.value = options.value.length ? 0 : -1;
-      return;
+      legacyItems = legacy.items.filter(matchesType).filter(matchesQuery);
+      return showLegacyPage(requestedPage, legacyItems);
     }
-    const matchingItems = rawItems.filter(matchesType).filter(matchesQuery);
-    mergeOptions(matchingItems, reset);
+    options.value = rawItems.filter(matchesType).filter(matchesQuery);
     total.value = Number(response.data?.total ?? options.value.length);
     page.value = requestedPage;
     activeIndex.value = options.value.length ? 0 : -1;
@@ -149,10 +142,7 @@ async function load(reset = true) {
     if (sequence === loadSequence)
       loadError.value = errorMessage(cause, `${resourceLabel.value}选项加载失败`);
   } finally {
-    if (sequence === loadSequence) {
-      loading.value = false;
-      loadingMore.value = false;
-    }
+    if (sequence === loadSequence) loading.value = false;
   }
 }
 
@@ -170,12 +160,8 @@ async function ensureSelected(value: string) {
     const { data } = props.resource === "device"
       ? await api.device(value)
       : await api.channel(value);
-    if (!matchesType(data)) return;
+    if (value !== props.modelValue || !matchesType(data)) return;
     selectedCache.value = data;
-    options.value = [
-      data,
-      ...options.value.filter((item) => item.id !== data.id),
-    ];
   } catch {
     // 路由中的资源可能已被删除，保留原始 ID 便于用户识别筛选上下文。
   }
@@ -190,7 +176,7 @@ function positionPicker() {
   const viewportLeft = viewport?.offsetLeft || 0;
   const viewportWidth = viewport?.width || window.innerWidth;
   const viewportBottom = viewportTop + (viewport?.height || window.innerHeight);
-  const width = Math.min(Math.max(rect.width, 280), 360, viewportWidth - 24);
+  const width = Math.min(Math.max(rect.width, 330), 360, viewportWidth - 24);
   const below = viewportBottom - rect.bottom - 18;
   const above = rect.top - viewportTop - 18;
   const upward = below < 200 && above > below;
@@ -217,7 +203,7 @@ function closePicker(restoreFocus = false) {
   window.clearTimeout(searchTimer);
   loadSequence += 1;
   loading.value = false;
-  loadingMore.value = false;
+  legacyItems = undefined;
   query.value = "";
   activeIndex.value = -1;
   if (restoreFocus) nextTick(() => trigger.value?.focus());
@@ -273,6 +259,7 @@ watch(query, () => {
   if (!open.value) return;
   window.clearTimeout(searchTimer);
   loadSequence += 1;
+  legacyItems = undefined;
   options.value = [];
   total.value = 0;
   activeIndex.value = -1;
@@ -338,7 +325,7 @@ onBeforeUnmount(() => {
           @keydown="onSearchKeydown"
         />
       </label>
-      <div :id="listboxId" class="remote-select-options" role="listbox" :aria-label="ariaLabel">
+      <div :key="`${page}-${pageSize}`" :id="listboxId" class="remote-select-options" role="listbox" :aria-label="ariaLabel">
         <button
           v-if="allLabel && !query"
           type="button"
@@ -373,16 +360,7 @@ onBeforeUnmount(() => {
         </div>
         <div v-else-if="!options.length" class="remote-select-state">没有匹配的{{ resourceLabel }}</div>
       </div>
-      <button
-        v-if="canLoadMore && !loading"
-        type="button"
-        class="remote-select-more"
-        :disabled="loadingMore"
-        @click="load(false)"
-      >
-        <LoaderCircle v-if="loadingMore" class="animate-spin" />
-        {{ loadingMore ? "正在加载…" : `加载更多（${Math.min(page * pageSize, total)} / ${total}）` }}
-      </button>
+      <ListPagination v-model:size="pageSize" :label="`${resourceLabel}选项分页`" :page="page" :total="total" :disabled="loading" @change="load" />
     </div>
   </div>
 </template>

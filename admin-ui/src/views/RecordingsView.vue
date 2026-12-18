@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ListPagination from "../components/ListPagination.vue";
+import { DEFAULT_PAGE_SIZE } from "../utils/pagination";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import {
@@ -40,7 +42,6 @@ const selectedDate = ref("");
 const selectedMonth = ref(today.slice(0, 7));
 const scope = ref<"all" | "month" | "day">("all");
 const loading = ref(false),
-  loadingMore = ref(false),
   monthLoading = ref(false),
   timelineLoading = ref(false);
 const loadError = ref(""),
@@ -61,7 +62,7 @@ const player = ref<InstanceType<typeof StreamPlayer>>();
 const continuous = ref(false),
   queueLoading = ref(false);
 const queue = ref<ApiRecording[]>([]);
-const PAGE_SIZE = 50;
+const pageSize = ref(DEFAULT_PAGE_SIZE);
 let loadSequence = 0,
   monthSequence = 0,
   timelineSequence = 0,
@@ -113,7 +114,6 @@ const filtered = computed(() =>
 const totalSize = computed(() =>
   recordings.value.reduce((sum, record) => sum + Number(record.size || 0), 0)
 );
-const canLoadMore = computed(() => recordings.value.length < total.value);
 const showTimeline = computed(
   () => scope.value === "day" && channelFilter.value !== "all"
 );
@@ -218,41 +218,29 @@ async function loadTimeline() {
     if (sequence === timelineSequence) timelineLoading.value = false;
   }
 }
-async function load(append = false) {
+async function load(requestedPage = 1) {
   const sequence = ++loadSequence;
-  const requestedPage = append ? page.value + 1 : 1;
   loadError.value = "";
-  if (append) loadingMore.value = true;
-  else {
-    loading.value = true;
-    loadingMore.value = false;
-    recordings.value = [];
-    total.value = 0;
-  }
+  loading.value = true;
+  recordings.value = [];
+  page.value = requestedPage;
   try {
     const { data } = await api.recordings({
       page: requestedPage,
-      size: PAGE_SIZE,
+      size: pageSize.value,
       cid: channelFilter.value === "all" ? undefined : channelFilter.value,
       ...range.value,
     });
     if (sequence !== loadSequence) return;
     const next = data.items || [];
-    recordings.value = append
-      ? [
-          ...new Map(
-            [...recordings.value, ...next].map((item) => [item.id, item])
-          ).values(),
-        ]
-      : next;
-    total.value = data.total ?? recordings.value.length;
-    page.value = requestedPage;
+    recordings.value = next;
+    total.value = data.total ?? next.length;
     void resolveChannelNames(
       recordings.value,
       channelFilter.value === "all" ? undefined : channelFilter.value
     );
     // 默认展示所有日期的最新结果，月历自动定位到最新录像所在月。
-    if (!append && scope.value === "all" && next[0]?.started_at) {
+    if (requestedPage === 1 && scope.value === "all" && next[0]?.started_at) {
       const time = recordingTime(next[0].started_at);
       if (Number.isFinite(time))
         selectedMonth.value = localDateInput(new Date(time)).slice(0, 7);
@@ -261,10 +249,7 @@ async function load(append = false) {
     if (sequence === loadSequence)
       loadError.value = errorMessage(cause, "录像列表加载失败");
   } finally {
-    if (sequence === loadSequence) {
-      loading.value = false;
-      loadingMore.value = false;
-    }
+    if (sequence === loadSequence) loading.value = false;
   }
 }
 function refresh() {
@@ -632,13 +617,12 @@ onBeforeUnmount(() => {
               ><Search /><input
                 v-model="query"
                 class="input"
-                aria-label="搜索已加载录像"
-                placeholder="在已加载结果中搜索通道、编号或流" /></label
+                aria-label="搜索本页录像"
+                placeholder="在本页搜索通道、编号或流" /></label
             ><button v-if="query" class="btn btn-sm" @click="query = ''">
               <X />清除</button
             ><span class="toolbar-spacer" /><span class="section-note"
-              >显示 {{ filtered.length }} / 已加载
-              {{ recordings.length }} 条</span
+              >本页显示 {{ filtered.length }} / {{ recordings.length }} 条 · {{ formatBytes(totalSize) }}</span
             >
           </div>
           <div
@@ -647,7 +631,7 @@ onBeforeUnmount(() => {
             role="alert"
           >
             <ShieldAlert /><span>{{ loadError }}</span
-            ><button class="btn btn-sm" @click="load()">重试列表</button>
+            ><button class="btn btn-sm" @click="load(page)">重试列表</button>
           </div>
           <div class="table-wrap">
             <table class="data-table">
@@ -744,14 +728,14 @@ onBeforeUnmount(() => {
             >
               <Film /><strong>{{
                 query
-                  ? "没有符合搜索条件的已加载录像"
+                  ? "本页没有符合搜索条件的录像"
                   : scope === "all"
                   ? "当前通道暂无录像"
                   : "所选日期范围暂无录像"
               }}</strong
               ><span>{{
                 query
-                  ? "可以清除搜索，或加载更多结果后搜索。"
+                  ? "可以清除搜索，或翻页查看其他结果。"
                   : scope === "all"
                   ? "可切换通道，已生成的平台录像会出现在这里。"
                   : "月历中的蓝色标记表示有录像，也可以返回最新录像查看。"
@@ -763,23 +747,7 @@ onBeforeUnmount(() => {
               </button>
             </div>
           </div>
-          <div class="pagination">
-            <span
-              >已加载 {{ recordings.length }} / {{ total }} 条 ·
-              {{ formatBytes(totalSize) }}</span
-            ><button
-              v-if="canLoadMore"
-              class="btn btn-sm"
-              :disabled="loading || loadingMore"
-              @click="load(true)"
-            >
-              <LoaderCircle v-if="loadingMore" class="animate-spin" />{{
-                loadingMore ? "加载中…" : "加载更多"
-              }}</button
-            ><span v-else-if="!loading && !loadError" class="section-note"
-              >已加载全部结果</span
-            >
-          </div>
+          <ListPagination v-model:size="pageSize" label="录像列表分页" :page="page" :total="total" :disabled="loading" @change="load" />
         </section>
       </div>
     </div>
@@ -997,10 +965,6 @@ onBeforeUnmount(() => {
 }
 .recording-list .table-wrap {
   overflow-x: auto;
-}
-.recording-list .pagination {
-  flex-wrap: wrap;
-  gap: 8px;
 }
 .recording-load-error {
   margin: 12px 16px;

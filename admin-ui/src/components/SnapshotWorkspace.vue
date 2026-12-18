@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import ListPagination from './ListPagination.vue'
+import { DEFAULT_PAGE_SIZE } from '../utils/pagination'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { Camera, ChevronLeft, ChevronRight, Download, Image, LoaderCircle, Pencil, RefreshCw, Save, Trash2 } from '@lucide/vue'
+import { Camera, Download, Image, LoaderCircle, Pencil, RefreshCw, Save, Trash2 } from '@lucide/vue'
 import { api, errorMessage } from '../services/api'
 import type { CaptureRecord, CaptureSchedule } from '../types/api'
 import { formatDate } from '../utils/format'
@@ -39,9 +41,7 @@ const scheduleSaveError = ref('')
 const scheduleDraft = reactive({ enabled: false, interval_seconds: 300 })
 const planEnabled = ref(false)
 const firstRun = ref('')
-const size = ref(24)
-const jumpPage = ref<number | string>('')
-const pageSizes = [12, 24, 48, 96]
+const size = ref(DEFAULT_PAGE_SIZE)
 let sequence = 0
 let pollTimer: ReturnType<typeof setTimeout> | undefined
 let requestSequence = 0
@@ -56,20 +56,6 @@ const scheduleSummary = computed(() => {
   if (!schedule.value.enabled) return '未开启定时抓拍，已有图片继续保留。'
   const next = hasScheduledTime.value ? `，下一次将于 ${formatDate(schedule.value.next_run_at)} 开始执行。` : '，正在等待调度。'
   return `已开启，每 ${schedule.value.interval_seconds} 秒抓拍一次${next}`
-})
-const pages = computed(() => Math.max(1, Math.ceil(total.value / size.value)))
-const rangeStart = computed(() => rows.value.length ? (page.value - 1) * size.value + 1 : 0)
-const rangeEnd = computed(() => rows.value.length ? Math.min(total.value, (page.value - 1) * size.value + rows.value.length) : 0)
-const pageNumbers = computed<(number | 'ellipsis')[]>(() => {
-  if (pages.value <= 7) return Array.from({ length: pages.value }, (_, index) => index + 1)
-  const start = Math.max(2, Math.min(page.value - 1, pages.value - 3))
-  const end = Math.min(pages.value - 1, start + 2)
-  const result: (number | 'ellipsis')[] = [1]
-  if (start > 2) result.push('ellipsis')
-  for (let value = start; value <= end; value += 1) result.push(value)
-  if (end < pages.value - 1) result.push('ellipsis')
-  result.push(pages.value)
-  return result
 })
 const busy = computed(() => submitting.value || Boolean(pending.value))
 const stateNames: Record<CaptureRecord['state'], string> = { queued: '等待执行', running: '抓拍中', succeeded: '已保存', failed: '失败', deleting: '删除中' }
@@ -90,7 +76,6 @@ async function load() {
       if (latest && latest.id !== latestCoverId) { latestCoverId = latest.id; emit('captured', latest) }
     }
     error.value = ''
-    if (page.value > pages.value) { page.value = pages.value; void load() }
   } catch (cause) {
     if (current === sequence && request === requestSequence) error.value = errorMessage(cause, '抓拍记录读取失败，请重试')
   } finally {
@@ -269,23 +254,9 @@ async function remove() {
   } finally { if (current === sequence) mutating.value = false }
 }
 function changePage(value: number) {
-  if (loading.value || !Number.isFinite(value)) return
-  const next = Math.max(1, Math.min(pages.value, Math.trunc(value)))
-  if (next === page.value) return
-  page.value = next
+  page.value = value
   rows.value = []
   void load()
-}
-function changeSize() {
-  page.value = 1
-  jumpPage.value = ''
-  rows.value = []
-  void load()
-}
-function goToPage() {
-  if (jumpPage.value === '') return
-  changePage(Number(jumpPage.value))
-  jumpPage.value = ''
 }
 async function refresh() {
   pollFailures = 0
@@ -298,7 +269,7 @@ watch(selected, () => { previewError.value = false; previewOriginal.value = fals
 watch(() => props.channelId, () => {
   sequence += 1
   clearTimeout(pollTimer)
-  rows.value = []; page.value = 1; total.value = 0; jumpPage.value = ''
+  rows.value = []; page.value = 1; total.value = 0
   selected.value = null; pending.value = null; submitting.value = false
   editing.value = null; removing.value = null; mutating.value = false
   error.value = ''; taskError.value = ''; scheduleError.value = ''; firstRun.value = ''
@@ -366,28 +337,7 @@ onBeforeUnmount(() => { sequence += 1; clearTimeout(pollTimer) })
           <div class="capture-actions"><template v-if="row.state === 'succeeded'"><a class="btn btn-sm" :href="imageUrl(row, true)"><Download />下载</a><button class="btn btn-sm" type="button" @click="edit(row)"><Pencil />改名</button></template><button class="btn btn-sm" type="button" :disabled="row.state === 'queued' || row.state === 'running'" @click="askRemove(row)"><Trash2 />{{ row.state === 'deleting' ? '重试删除' : '删除' }}</button></div>
         </article>
       </div>
-      <nav class="capture-pagination" aria-label="抓拍图片分页">
-        <div class="capture-page-summary">
-          <span v-if="loading && !rows.length" role="status">正在读取…</span>
-          <span v-else>共 {{ total }} 张<template v-if="rows.length">，当前 {{ rangeStart }}–{{ rangeEnd }} 张</template></span>
-          <label class="capture-page-size">每页<select v-model.number="size" class="select" aria-label="抓拍图片每页数量" :disabled="loading" @change="changeSize"><option v-for="value in pageSizes" :key="value" :value="value">{{ value }} 张</option></select></label>
-        </div>
-        <div class="capture-page-controls">
-          <div class="capture-page-buttons">
-            <button class="btn capture-page-arrow" type="button" :disabled="page <= 1 || loading" aria-label="上一页" title="上一页" @click="changePage(page - 1)"><ChevronLeft aria-hidden="true" /></button>
-            <span class="capture-page-position">第 {{ page }} / {{ pages }} 页</span>
-            <template v-for="(value, index) in pageNumbers" :key="`${value}-${index}`">
-              <span v-if="value === 'ellipsis'" class="capture-page-gap" aria-hidden="true">…</span>
-              <button v-else class="btn capture-page-number" :class="{ 'is-current': value === page }" type="button" :aria-label="`第 ${value} 页`" :aria-current="value === page ? 'page' : undefined" :disabled="loading" @click="changePage(value)">{{ value }}</button>
-            </template>
-            <button class="btn capture-page-arrow" type="button" :disabled="page >= pages || loading" aria-label="下一页" title="下一页" @click="changePage(page + 1)"><ChevronRight aria-hidden="true" /></button>
-          </div>
-          <form class="capture-page-jump" @submit.prevent="goToPage">
-            <label>跳至<input v-model.number="jumpPage" class="input plain" type="number" inputmode="numeric" min="1" :max="pages" step="1" :placeholder="String(page)" required aria-label="跳转页码" :disabled="loading || pages <= 1" />页</label>
-            <button class="btn" type="submit" :disabled="loading || pages <= 1 || jumpPage === ''">跳转</button>
-          </form>
-        </div>
-      </nav>
+      <ListPagination v-model:size="size" label="抓拍图片分页" :page="page" :total="total" :disabled="loading" @change="changePage" />
     </section>
 
     <ModalDialog :open="Boolean(selected)" :title="selected?.name || '抓拍图片'" :description="selected ? formatDate(selected.captured_at) : ''" size="wide" scroll-body @close="selected = null">
@@ -450,30 +400,10 @@ onBeforeUnmount(() => { sequence += 1; clearTimeout(pollTimer) })
 .capture-error { color: #b42318; }
 .capture-empty { min-height: 200px; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 10px; text-align: center; color: var(--muted); }
 .capture-empty svg { width: 28px; height: 28px; }
-.capture-pagination { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 24px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-.capture-page-summary, .capture-page-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 16px; min-width: 0; }
-.capture-page-size, .capture-page-jump, .capture-page-jump label { display: inline-flex; align-items: center; gap: 8px; }
-.capture-page-size .select { width: auto; padding-inline: 8px; }
-.capture-page-buttons { display: flex; align-items: center; gap: 4px; }
-.capture-page-buttons .btn { min-width: var(--control-height); padding-inline: 8px; }
-.capture-page-number.is-current { color: var(--blue); background: var(--blue-soft); border-color: var(--blue); }
-.capture-page-number.is-current:disabled { color: var(--blue); background: var(--blue-soft); border-color: var(--blue); }
-.capture-page-gap { padding-inline: 4px; }
-.capture-page-position { display: none; }
-.capture-page-jump .input { width: 64px; padding-inline: 8px; }
 .capture-full-image { display: block; width: 100%; height: auto; max-height: 70dvh; object-fit: contain; background: var(--panel-2); }
 .capture-modal-form { padding: 20px; overflow-wrap: anywhere; }
-@container (max-width: 560px) {
-  .capture-pagination, .capture-page-controls { flex-direction: column; align-items: flex-start; }
-  .capture-page-summary { width: 100%; justify-content: space-between; }
-}
-@container (max-width: 380px) {
-  .capture-page-number, .capture-page-gap { display: none; }
-  .capture-page-position { display: inline; padding-inline: 8px; }
-}
 @media (max-width: 640px), (pointer: coarse) {
-  .capture-plan-toggle, .capture-page-buttons .btn { min-height: 44px; }
-  .capture-page-buttons .btn { min-width: 44px; }
+  .capture-plan-toggle { min-height: 44px; }
 }
 @media (max-width: 640px) { .capture-heading .button-row { width: 100%; flex-wrap: wrap; } }
 </style>

@@ -1,10 +1,10 @@
 <script setup lang="ts">
+import ListPagination from "../components/ListPagination.vue";
+import { DEFAULT_PAGE_SIZE } from "../utils/pagination";
 import { computed, nextTick, onMounted, reactive, ref } from "vue";
 import { RouterLink } from "vue-router";
 import {
   Activity,
-  ChevronLeft,
-  ChevronRight,
   CircleCheck,
   CircleDashed,
   FileSearch,
@@ -144,7 +144,7 @@ const alarmRows = ref<AnnexGAlarmAudit[]>([]);
 const defenceRows = ref<AnnexGDefenceState[]>([]);
 const defenceAuditRows = ref<AnnexGDefenceAudit[]>([]);
 const filters = reactive({ kind: "mp", car_plate: "", tollgate_id: "" });
-const pageSize = 20;
+const pageSize = ref(DEFAULT_PAGE_SIZE);
 let auditLoadSequence = 0;
 
 const annexEnabled = computed(() => Boolean(sip.value.annex_g?.enabled));
@@ -157,7 +157,6 @@ const configuredVersions = computed(() => {
   const values = new Set<string>((sip.value.upstreams || []).map((item) => item.version));
   return ["1.0", "1.1", "2.0", "3.0"].filter((item) => values.has(item)).length;
 });
-const auditPageCount = computed(() => Math.max(1, Math.ceil(auditTotal.value / pageSize)));
 const currentRows = computed(() => auditTab.value === "alarms"
   ? alarmRows.value
   : auditTab.value === "defences" ? defenceRows.value : defenceAuditRows.value);
@@ -249,7 +248,7 @@ async function loadAudits(page = auditPage.value) {
   try {
     const common = {
       page,
-      page_size: pageSize,
+      page_size: pageSize.value,
       car_plate: filters.car_plate || undefined,
       tollgate_id: filters.tollgate_id || undefined,
     };
@@ -434,10 +433,7 @@ onMounted(refresh);
           <div v-if="auditLoading" class="audit-empty"><LoaderCircle class="animate-spin" /><span>正在读取附录 G 审计…</span></div>
           <div v-else-if="!auditError && !currentRows.length" class="audit-empty"><FileSearch /><span><strong>没有匹配记录</strong><small>调整筛选条件，或等待外部系统产生业务数据。</small></span></div>
         </div>
-        <footer class="audit-pagination">
-          <span>共 {{ auditTotal }} 条 · 第 {{ auditPage }} / {{ auditPageCount }} 页</span>
-          <div><button class="page-btn" :disabled="auditPage <= 1 || auditLoading" aria-label="上一页" @click="loadAudits(auditPage - 1)"><ChevronLeft /></button><button class="page-btn" :disabled="auditPage >= auditPageCount || auditLoading" aria-label="下一页" @click="loadAudits(auditPage + 1)"><ChevronRight /></button></div>
-        </footer>
+        <ListPagination v-model:size="pageSize" label="附录 G 审计分页" :page="auditPage" :total="auditTotal" :disabled="auditLoading" @change="loadAudits" />
       </template>
     </section>
   </main>
@@ -476,7 +472,7 @@ onMounted(refresh);
 .matrix-state b { color: var(--ink); font-size: 12px; }
 .matrix-state small { margin-top: 3px; font-size: 10px; line-height: 1.45; }
 .matrix-state.ready > svg { color: #15805b; }.matrix-state.verify > svg { color: #b66b00; }.matrix-state.limited > svg { color: #a33f32; }.matrix-state.na > svg { color: #8793a2; }
-.matrix-foot, .audit-pagination { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; color: var(--muted); font-size: 12px; }
+.matrix-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; color: var(--muted); font-size: 12px; }
 .matrix-foot span { display: inline-flex; align-items: center; gap: 7px; }.matrix-foot svg { width: 15px; }.matrix-foot a { color: var(--blue); font-weight: 700; }
 .cascade-empty { min-height: 132px; display: flex; align-items: center; justify-content: center; gap: 10px; color: var(--muted); }
 .cascade-empty > svg { width: 20px; flex: 0 0 auto; }.cascade-empty span { display: block; }.cascade-empty strong, .cascade-empty small { display: block; }.cascade-empty small { margin-top: 3px; }
@@ -494,10 +490,9 @@ onMounted(refresh);
 .audit-warning { margin-bottom: 10px; }.audit-table-wrap { position: relative; min-height: 170px; border: 1px solid var(--line); border-radius: 9px; }.audit-table { min-width: 860px; }
 .audit-empty { min-height: 160px; display: flex; align-items: center; justify-content: center; gap: 10px; color: var(--muted); }
 .audit-empty svg { width: 20px; }.audit-empty strong, .audit-empty small { display: block; }.audit-empty small { margin-top: 3px; }
-.audit-pagination > div { display: flex; gap: 6px; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 @keyframes runtime-confirm { from { border-color: rgba(23, 104, 212, .42); box-shadow: 0 0 0 3px rgba(23, 104, 212, .08); } to { border-color: var(--line); box-shadow: 0 0 0 0 rgba(23, 104, 212, 0); } }
 @media (max-width: 980px) { .runtime-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }.runtime-strip > div:nth-child(2) { border-right: 0; }.runtime-strip > div:nth-child(-n+2) { border-bottom: 1px solid var(--line); }.audit-toolbar { align-items: stretch; flex-direction: column; }.audit-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }.audit-filters label:first-child, .audit-filters .btn { grid-column: auto; }.audit-filters input { width: 100%; } }
-@media (max-width: 600px) { .runtime-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }.runtime-strip > div { padding: 13px; }.capability-workbench, .cascade-workbench, .audit-workbench { padding: 14px; }.matrix-scroll-hint { display: block; }.capability-table thead th:first-child { width: 220px; }.capability-table tr > :first-child { position: sticky; left: 0; z-index: 1; background: #fff; box-shadow: 1px 0 0 var(--line); }.capability-table thead th:first-child { z-index: 2; background: #f7f9fb; }.matrix-foot, .cascade-foot, .audit-pagination, .audit-disabled { align-items: stretch; flex-direction: column; }.audit-pagination .page-btn { width: 44px; height: 44px; }.audit-filters { grid-template-columns: 1fr; }.segmented { width: 100%; overflow-x: auto; }.segmented button { flex: 1 0 auto; min-height: 44px; } }
+@media (max-width: 600px) { .runtime-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }.runtime-strip > div { padding: 13px; }.capability-workbench, .cascade-workbench, .audit-workbench { padding: 14px; }.matrix-scroll-hint { display: block; }.capability-table thead th:first-child { width: 220px; }.capability-table tr > :first-child { position: sticky; left: 0; z-index: 1; background: #fff; box-shadow: 1px 0 0 var(--line); }.capability-table thead th:first-child { z-index: 2; background: #f7f9fb; }.matrix-foot, .cascade-foot, .audit-disabled { align-items: stretch; flex-direction: column; }.audit-filters { grid-template-columns: 1fr; }.segmented { width: 100%; overflow-x: auto; }.segmented button { flex: 1 0 auto; min-height: 44px; } }
 @media (prefers-reduced-motion: reduce) { .runtime-strip.is-updated { animation: none; } }
 </style>

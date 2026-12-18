@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ListPagination from "../components/ListPagination.vue";
+import { DEFAULT_PAGE_SIZE } from "../utils/pagination";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
@@ -63,21 +65,19 @@ let wallDisposed = false;
 const muted = ref(false);
 const query = ref("");
 const loading = ref(false);
-const loadingMore = ref(false);
 const loadError = ref("");
 const actionLoading = ref("");
 const channels = ref<ApiChannel[]>([]);
 const devices = ref<ApiDevice[]>([]);
 const channelPage = ref(1);
 const channelTotal = ref(0);
-const loadedChannelCount = ref(0);
 const playResults = ref<Record<string, PlayResult>>({});
 const snapshots = ref<Record<string, string>>({});
 const captureWorkspace = ref<InstanceType<typeof SnapshotWorkspace>>();
 const captureChannel = ref<ApiChannel | null>(null);
 const captureRegion = ref<HTMLElement>();
 const collapsedResourceGroups = ref<Set<string>>(new Set());
-const CHANNEL_PAGE_SIZE = 200;
+const channelPageSize = ref(DEFAULT_PAGE_SIZE);
 let searchTimer: number | undefined;
 let channelLoadSequence = 0;
 const selectedChannel = computed(() => previewSlots.value[activeSlot.value] || undefined);
@@ -97,9 +97,6 @@ const filteredChannels = computed(() =>
       .toLowerCase()
       .includes(query.value.toLowerCase())
   )
-);
-const canLoadMoreChannels = computed(
-  () => loadedChannelCount.value < channelTotal.value
 );
 const wallChannels = computed(() => Array.from(
   { length: Number(layout.value) },
@@ -186,40 +183,26 @@ async function toggleControls() {
   }
 }
 
-async function loadChannels(reset = true) {
+async function loadChannels(requestedPage = 1) {
   const sequence = ++channelLoadSequence;
-  const requestedPage = reset ? 1 : channelPage.value + 1;
-  if (reset) loading.value = true;
-  else loadingMore.value = true;
+  loading.value = true;
   try {
     const { data } = await api.channels({
       page: requestedPage,
-      size: CHANNEL_PAGE_SIZE,
+      size: channelPageSize.value,
       key: query.value.trim() || undefined,
     });
     if (sequence !== channelLoadSequence) return;
     const nextItems = data?.items || [];
-    channels.value = reset
-      ? nextItems
-      : [
-          ...new Map(
-            [...channels.value, ...nextItems].map((item) => [item.id, item])
-          ).values(),
-        ];
+    channels.value = nextItems;
     channelPage.value = requestedPage;
     channelTotal.value = Number(data?.total ?? channels.value.length);
-    loadedChannelCount.value = reset
-      ? nextItems.length
-      : Math.min(channelTotal.value, loadedChannelCount.value + nextItems.length);
     previewSlots.value = previewSlots.value.map((slot) => slot
       ? nextItems.find((item) => item.id === slot.id) || slot
       : null);
-    await syncRouteContext();
+    if (!previewSlots.value.length) await syncRouteContext();
   } finally {
-    if (sequence === channelLoadSequence) {
-      loading.value = false;
-      loadingMore.value = false;
-    }
+    if (sequence === channelLoadSequence) loading.value = false;
   }
 }
 
@@ -235,7 +218,7 @@ async function load() {
       loadError.value = `设备分组加载失败，通道已按未分组展示：${errorMessage(cause)}`;
     });
   try {
-    await Promise.all([loadChannels(true), deviceTask]);
+    await Promise.all([loadChannels(), deviceTask]);
   } catch (cause) {
     loadError.value = errorMessage(cause, "实时通道加载失败");
   } finally {
@@ -262,10 +245,6 @@ async function syncRouteContext() {
     try {
       const { data } = await api.channel(target);
       matched = data;
-      channels.value = [
-        data,
-        ...channels.value.filter((item) => item.id !== data.id),
-      ];
     } catch {
       // 路由目标可能已删除，继续选中首个可用通道。
     }
@@ -281,11 +260,11 @@ async function syncRouteContext() {
   }
 }
 
-function loadMoreChannels() {
-  if (!loading.value && !loadingMore.value && canLoadMoreChannels.value)
-    void loadChannels(false).catch((cause) => {
-      loadError.value = errorMessage(cause, "更多通道加载失败");
-    });
+function changeChannelPage(page: number) {
+  loadError.value = "";
+  void loadChannels(page).catch((cause) => {
+    loadError.value = errorMessage(cause, "通道列表加载失败");
+  });
 }
 
 async function action(name: string, fn: () => Promise<unknown>) {
@@ -489,7 +468,7 @@ watch(query, () => {
   window.clearTimeout(searchTimer);
   searchTimer = window.setTimeout(() => {
     loadError.value = "";
-    void loadChannels(true).catch((cause) => {
+    void loadChannels().catch((cause) => {
       loadError.value = errorMessage(cause, "通道搜索失败");
     });
   }, 350);
@@ -535,8 +514,7 @@ onBeforeUnmount(() => {
           <h2 class="card-title">通道资源</h2>
           <button class="icon-btn" type="button" aria-label="收起通道资源" title="收起通道资源" aria-controls="live-resources" :aria-expanded="resourcesOpen" @click="closeResources"><PanelLeftClose aria-hidden="true" /></button>
           <p class="card-sub">
-              {{ channels.filter((item) => item.is_online).length }} 路在线 /
-              已加载 {{ loadedChannelCount }} / {{ channelTotal }} 路
+              本页 {{ channels.filter((item) => item.is_online).length }} / {{ channels.length }} 路在线
           </p>
         </div>
         <label class="field mb-3"
@@ -547,7 +525,7 @@ onBeforeUnmount(() => {
             aria-label="搜索通道名称、编号或流"
             placeholder="搜索通道名称、编号或流"
         /></label>
-        <div class="resource-tree">
+        <div :key="`${channelPage}-${channelPageSize}`" class="resource-tree">
           <template v-for="device in devices" :key="device.id">
             <button
               v-if="channelsForDevice(device.id).length"
@@ -612,18 +590,9 @@ onBeforeUnmount(() => {
               <Radio aria-hidden="true" /><span class="resource-channel-name">{{ channel.name || channel.channel_id || channel.id }}</span><i class="resource-status-dot" :class="{ 'is-online': channel.is_online }" aria-hidden="true" />
             </button>
           </div>
-          <button
-            v-if="canLoadMoreChannels"
-            type="button"
-            class="btn resource-load-more"
-            :disabled="loadingMore"
-            @click="loadMoreChannels"
-          >
-            <LoaderCircle v-if="loadingMore" class="animate-spin" />
-            {{ loadingMore ? "正在加载…" : `加载更多（剩余 ${channelTotal - loadedChannelCount} 路）` }}
-          </button>
           <p v-if="!filteredChannels.length" class="live-resource-empty" role="status">{{ loading ? '正在搜索通道…' : '未找到匹配通道，请调整关键词。' }}</p>
         </div>
+        <ListPagination v-model:size="channelPageSize" label="通道资源分页" :page="channelPage" :total="channelTotal" :disabled="loading" @change="changeChannelPage" />
         <p class="live-resource-hint">选择通道以替换窗口 {{ activeSlot + 1 }}</p>
       </aside>
       <article class="card video-workspace channel-video-workspace live-video-workspace">

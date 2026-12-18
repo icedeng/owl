@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import ListPagination from "../components/ListPagination.vue";
+import { DEFAULT_PAGE_SIZE } from "../utils/pagination";
 import { computed, onMounted, ref, watch } from "vue";
-import { ChevronLeft, ChevronRight, RadioTower, RefreshCcw, Search, ShieldAlert, Truck } from "@lucide/vue";
+import { RadioTower, RefreshCcw, Search, ShieldAlert, Truck } from "@lucide/vue";
 import { api, collectPages, errorMessage } from "../services/api";
 import type { ApiDevice } from "../types/api";
 
@@ -9,7 +11,7 @@ const loadError = ref("");
 const query = ref("");
 const rows = ref<ApiDevice[]>([]);
 const currentPage = ref(1);
-const PAGE_SIZE = 30;
+const pageSize = ref(DEFAULT_PAGE_SIZE);
 const TRANSPORT_TYPES = ["JT1078", "JT808", "TRANSPORT", "JT/T 1078", "JT/T 808"];
 
 function isTransportDevice(device: ApiDevice) {
@@ -24,9 +26,8 @@ const filtered = computed(() =>
       .includes(query.value.toLowerCase())
   )
 );
-const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / PAGE_SIZE)));
 const pagedRows = computed(() =>
-  filtered.value.slice((currentPage.value - 1) * PAGE_SIZE, currentPage.value * PAGE_SIZE)
+  filtered.value.slice((currentPage.value - 1) * pageSize.value, currentPage.value * pageSize.value)
 );
 
 async function loadTransportDevices() {
@@ -108,14 +109,7 @@ watch(query, () => { currentPage.value = 1; });
           <tbody><tr v-for="device in pagedRows" :key="device.id"><td>{{ device.name || "未命名设备" }}</td><td class="mono">{{ device.device_id || device.id }}</td><td class="mono">{{ device.address || [device.ip, device.port].filter(Boolean).join(":") || "—" }}</td><td>{{ device.type }}</td><td>{{ device.channels || 0 }} 路</td><td><span class="status" :class="device.is_online ? 'online' : 'offline'">{{ device.is_online ? "在线" : "离线" }}</span></td><td><RouterLink class="btn btn-sm" :to="`/transport-devices/${encodeURIComponent(device.id)}`">详情</RouterLink></td></tr></tbody>
         </table>
       </div>
-      <div v-if="filtered.length" class="pagination">
-        <span>本页 {{ pagedRows.length }} 条 · 共 {{ filtered.length }} 条部标设备</span>
-        <div v-if="pageCount > 1" class="pagination-actions" aria-label="部标设备分页">
-          <button type="button" class="page-btn" :disabled="currentPage === 1" aria-label="上一页" @click="currentPage -= 1"><ChevronLeft /></button>
-          <span>第 {{ currentPage }} / {{ pageCount }} 页</span>
-          <button type="button" class="page-btn" :disabled="currentPage === pageCount" aria-label="下一页" @click="currentPage += 1"><ChevronRight /></button>
-        </div>
-      </div>
+      <ListPagination v-model:size="pageSize" label="部标设备分页" :page="currentPage" :total="filtered.length" :disabled="loading" @change="currentPage = $event" />
     </section>
   </main>
 </template>

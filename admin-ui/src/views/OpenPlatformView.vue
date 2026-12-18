@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ListPagination from "../components/ListPagination.vue";
+import { DEFAULT_PAGE_SIZE, pageSizeFromQuery } from "../utils/pagination";
 import {
   computed,
   onBeforeUnmount,
@@ -14,7 +16,6 @@ import {
   Bell,
   BookOpen,
   Camera,
-  ChevronLeft,
   ChevronRight,
   FileText,
   KeyRound,
@@ -231,13 +232,13 @@ const tab = computed(() =>
 );
 const currentTab = computed(() => tabs.find((item) => item.id === tab.value)!);
 const selectedIDs = computed(() => new Set(chosen.value));
-const pageCount = computed(() => Math.max(1, Math.ceil(total.value / 20)));
-const rowPageCount = computed(() =>
-  Math.max(1, Math.ceil(rowTotal.value / 20))
-);
+const pageSize = ref(DEFAULT_PAGE_SIZE);
+const rowPageSize = ref(DEFAULT_PAGE_SIZE);
+const devicePageSize = ref(DEFAULT_PAGE_SIZE);
 const blocked = computed(() => busy.value || loading.value);
 const listQuery = computed(() => ({
   ...(route.query.q ? { q: String(route.query.q) } : {}),
+  ...(route.query.size ? { size: String(route.query.size) } : {}),
   ...(route.query.page ? { page: String(route.query.page) } : {}),
 }));
 const listLink = computed(() => ({
@@ -348,7 +349,7 @@ async function run(fn: () => Promise<void>) {
 async function load() {
   const data = await openRequest<OpenPage<OpenApp>>("GET", "/apps", undefined, {
     page: page.value,
-    size: 20,
+    size: pageSize.value,
     q: query.value,
   });
   apps.value = (data.items || []).map(normalizeApp);
@@ -361,7 +362,6 @@ async function loadRows() {
     activeTab = tab.value;
   rows.value = [];
   authorized.value = [];
-  rowTotal.value = 0;
   rowsLoading.value = true;
   try {
     if (activeTab === "authorization") {
@@ -381,7 +381,7 @@ async function loadRows() {
       activeTab === "audit-logs" ? "/audit-logs" : `/apps/${id}/${activeTab}`;
     const data = await openRequest<OpenPage<OpenRow>>("GET", path, undefined, {
       page: rowPage.value,
-      size: 20,
+      size: rowPageSize.value,
       app_id: id,
       ...(activeTab === "audit-logs"
         ? {
@@ -418,6 +418,7 @@ async function refreshRoute() {
   secret.value = null;
   editOpen.value = credentialOpen.value = targetOpen.value = false;
   rowPage.value = 1;
+  rowTotal.value = 0;
   try {
     if (!scopes.value.length) await loadStatus();
     if (sequence !== routeSequence) return;
@@ -432,6 +433,7 @@ async function refreshRoute() {
     } else {
       selected.value = null;
       query.value = String(route.query.q || "");
+      pageSize.value = pageSizeFromQuery(route.query.size);
       const requestedPage = Number(route.query.page);
       page.value =
         Number.isInteger(requestedPage) && requestedPage > 0
@@ -458,9 +460,10 @@ function changeTab(value: string) {
 function searchApps(nextPage = 1) {
   const nextQuery = {
     ...(query.value.trim() ? { q: query.value.trim() } : {}),
+    ...(pageSize.value !== DEFAULT_PAGE_SIZE ? { size: String(pageSize.value) } : {}),
     ...(nextPage > 1 ? { page: String(nextPage) } : {}),
   };
-  if (route.query.q === nextQuery.q && route.query.page === nextQuery.page)
+  if (route.query.q === nextQuery.q && route.query.page === nextQuery.page && route.query.size === nextQuery.size)
     return refreshRoute();
   return router.replace({ name: "open-platform", query: nextQuery });
 }
@@ -469,7 +472,7 @@ async function loadDevices() {
     "GET",
     "/devices",
     undefined,
-    { q: deviceQuery.value, page: devicePage.value, size: 20 }
+    { q: deviceQuery.value, page: devicePage.value, size: devicePageSize.value }
   );
   devices.value = data.items || [];
   deviceTotal.value = data.total;
@@ -919,28 +922,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </div>
-      <div class="pagination">
-        <span>共 {{ total }} 条匹配记录</span>
-        <div class="pagination-actions" aria-label="应用列表分页">
-          <button
-            class="page-btn"
-            :disabled="blocked || page <= 1"
-            aria-label="上一页应用"
-            @click="searchApps(page - 1)"
-          >
-            <ChevronLeft />
-          </button>
-          <span>第 {{ page }} / {{ pageCount }} 页</span>
-          <button
-            class="page-btn"
-            :disabled="blocked || page >= pageCount"
-            aria-label="下一页应用"
-            @click="searchApps(page + 1)"
-          >
-            <ChevronRight />
-          </button>
-        </div>
-      </div>
+      <ListPagination v-model:size="pageSize" label="应用列表分页" :page="page" :total="total" :disabled="blocked" @change="searchApps" />
     </section>
 
     <template v-else>
@@ -1465,38 +1447,7 @@ onBeforeUnmount(() => {
                       : "该应用的相关记录将显示在这里。"
                   }}</span>
                 </div>
-                <div class="pagination">
-                  <span>共 {{ rowTotal }} 条记录</span>
-                  <div
-                    class="pagination-actions"
-                    :aria-label="`${currentTab.name}分页`"
-                  >
-                    <button
-                      class="page-btn"
-                      :disabled="blocked || rowsLoading || rowPage <= 1"
-                      aria-label="上一页记录"
-                      @click="
-                        rowPage--;
-                        run(loadRows);
-                      "
-                    >
-                      <ChevronLeft /></button
-                    ><span>第 {{ rowPage }} / {{ rowPageCount }} 页</span
-                    ><button
-                      class="page-btn"
-                      :disabled="
-                        blocked || rowsLoading || rowPage >= rowPageCount
-                      "
-                      aria-label="下一页记录"
-                      @click="
-                        rowPage++;
-                        run(loadRows);
-                      "
-                    >
-                      <ChevronRight />
-                    </button>
-                  </div>
-                </div>
+                <ListPagination v-model:size="rowPageSize" :label="`${currentTab.name}分页`" :page="rowPage" :total="rowTotal" :disabled="blocked || rowsLoading" @change="rowPage = $event; run(loadRows)" />
               </section>
             </template>
           </div>
@@ -1633,31 +1584,7 @@ onBeforeUnmount(() => {
               </label>
               <p v-if="!devices.length" class="section-note">无匹配设备</p>
             </div>
-            <div class="open-picker-pagination">
-              <button
-                type="button"
-                class="btn btn-sm"
-                :disabled="busy || devicePage <= 1"
-                @click="
-                  devicePage--;
-                  run(loadDevices);
-                "
-              >
-                上一页
-              </button>
-              <span>{{ devicePage }}</span>
-              <button
-                type="button"
-                class="btn btn-sm"
-                :disabled="busy || devicePage * 20 >= deviceTotal"
-                @click="
-                  devicePage++;
-                  run(loadDevices);
-                "
-              >
-                下一页
-              </button>
-            </div>
+            <ListPagination v-model:size="devicePageSize" label="应用授权设备选择分页" :page="devicePage" :total="deviceTotal" :disabled="busy" @change="devicePage = $event; run(loadDevices)" />
             <details v-if="chosen.length">
               <summary>查看 / 移除已选设备</summary>
               <div class="open-chosen">
@@ -2121,15 +2048,6 @@ onBeforeUnmount(() => {
 .open-device-picker > p {
   padding: 12px;
 }
-.open-picker-pagination {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
-  margin: 12px 0;
-  color: var(--muted);
-  font-size: 12px;
-}
 .open-chosen {
   display: flex;
   gap: 8px;
@@ -2292,9 +2210,6 @@ onBeforeUnmount(() => {
   .open-checks label,
   .open-check-label {
     min-height: 44px;
-  }
-  .open-picker-pagination {
-    justify-content: space-between;
   }
   .open-record-detail > div {
     grid-template-columns: 1fr;

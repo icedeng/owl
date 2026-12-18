@@ -1,10 +1,10 @@
 <script setup lang="ts">
+import ListPagination from "../components/ListPagination.vue";
+import { DEFAULT_PAGE_SIZE } from "../utils/pagination";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import {
   Copy,
-  ChevronLeft,
-  ChevronRight,
   KeyRound,
   LoaderCircle,
   Plus,
@@ -53,10 +53,7 @@ const form = reactive({
 let routeEditHandled = false;
 let searchTimer: number | undefined;
 let loadSequence = 0;
-const PAGE_SIZE = 30;
-const pageCount = computed(() =>
-  Math.max(1, Math.ceil(total.value / PAGE_SIZE))
-);
+const pageSize = ref(DEFAULT_PAGE_SIZE);
 const pagedRows = computed(() => rows.value);
 const protectedCount = computed(
   () => rows.value.filter((item) => !item.config?.is_auth_disabled).length
@@ -86,7 +83,7 @@ async function loadList() {
   loadError.value = "";
   try {
     const [pageResponse, online] = await Promise.all([
-      api.channels({ page: currentPage.value, size: PAGE_SIZE, ...listParams() }),
+      api.channels({ page: currentPage.value, size: pageSize.value, ...listParams() }),
       countItems(api.channels, { type: "RTMP", is_online: true }),
     ]);
     if (sequence !== loadSequence) return;
@@ -107,7 +104,7 @@ async function load() {
   loadError.value = "";
   try {
     const [channelResponse, deviceResponse, mediaResponse, onlineResponse] = await Promise.allSettled([
-      api.channels({ page: currentPage.value, size: PAGE_SIZE, ...listParams() }),
+      api.channels({ page: currentPage.value, size: pageSize.value, ...listParams() }),
       countDevicesByType("RTMP"),
       api.mediaServers({ page: 1, size: 100 }),
       countItems(api.channels, { type: "RTMP", is_online: true }),
@@ -146,9 +143,7 @@ async function load() {
 }
 
 function changePage(next: number) {
-  const target = Math.min(pageCount.value, Math.max(1, next));
-  if (target === currentPage.value) return;
-  currentPage.value = target;
+  currentPage.value = next;
   void loadList();
 }
 
@@ -263,12 +258,6 @@ watch([query, status], () => {
   currentPage.value = 1;
   window.clearTimeout(searchTimer);
   searchTimer = window.setTimeout(() => void loadList(), 350);
-});
-watch(pageCount, (count) => {
-  if (currentPage.value > count) {
-    currentPage.value = count;
-    void loadList();
-  }
 });
 onBeforeUnmount(() => window.clearTimeout(searchTimer));
 </script>
@@ -436,14 +425,7 @@ onBeforeUnmount(() => window.clearTimeout(searchTimer));
           </button>
         </div>
       </div>
-      <div class="pagination">
-        <span>本页 {{ pagedRows.length }} 条 · 共 {{ total }} 条匹配配置</span>
-        <div v-if="pageCount > 1" class="pagination-actions" aria-label="推流列表分页">
-          <button type="button" class="page-btn" :disabled="currentPage === 1" aria-label="上一页" @click="changePage(currentPage - 1)"><ChevronLeft /></button>
-          <span>第 {{ currentPage }} / {{ pageCount }} 页</span>
-          <button type="button" class="page-btn" :disabled="currentPage === pageCount" aria-label="下一页" @click="changePage(currentPage + 1)"><ChevronRight /></button>
-        </div>
-      </div>
+      <ListPagination v-model:size="pageSize" label="推流列表分页" :page="currentPage" :total="total" :disabled="loading" @change="changePage" />
     </section>
     <ModalDialog
       :open="open"

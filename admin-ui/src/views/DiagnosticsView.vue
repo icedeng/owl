@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ListPagination from "../components/ListPagination.vue";
+import { DEFAULT_PAGE_SIZE } from "../utils/pagination";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import {
@@ -24,15 +26,14 @@ const selectedId = ref("");
 const deviceQuery = ref("");
 const devicePage = ref(1);
 const deviceTotal = ref(0);
-const loadedDeviceCount = ref(0);
-const loadingMoreDevices = ref(false);
+const devicesLoading = ref(false);
 const loading = ref(false);
 const running = ref(false);
 const loadError = ref("");
 const metrics = ref<GbMetrics>({});
 const metricsAvailable = ref(false);
 const lastResult = ref("尚未在本次会话执行探测");
-const DEVICE_PAGE_SIZE = 50;
+const devicePageSize = ref(DEFAULT_PAGE_SIZE);
 let deviceSearchTimer: number | undefined;
 let deviceLoadSequence = 0;
 const selected = computed(
@@ -133,42 +134,31 @@ const mediaRate = computed(() =>
       100
     : 0
 );
-const canLoadMoreDevices = computed(
-  () => loadedDeviceCount.value < deviceTotal.value
-);
-
 function isGbDevice(item: ApiDevice) {
   return typeLabel(item.type, item.device_id || item.id) === "GB28181";
 }
 
-async function loadDevicePage(reset = true) {
+async function loadDevicePage(requestedPage = 1) {
   const sequence = ++deviceLoadSequence;
-  const requestedPage = reset ? 1 : devicePage.value + 1;
-  if (!reset) loadingMoreDevices.value = true;
+  devicesLoading.value = true;
   try {
     const { data } = await api.devices({
       type: "GB28181",
       key: deviceQuery.value.trim() || undefined,
       page: requestedPage,
-      size: DEVICE_PAGE_SIZE,
+      size: devicePageSize.value,
     });
     if (sequence !== deviceLoadSequence) return;
-    const batch = (data?.items || []).filter(isGbDevice);
-    devices.value = reset
-      ? batch
-      : [...new Map([...devices.value, ...batch].map((item) => [item.id, item])).values()];
+    devices.value = (data?.items || []).filter(isGbDevice);
     devicePage.value = requestedPage;
-    loadedDeviceCount.value = reset
-      ? (data?.items || []).length
-      : loadedDeviceCount.value + (data?.items || []).length;
-    deviceTotal.value = Number(data?.total ?? loadedDeviceCount.value);
+    deviceTotal.value = Number(data?.total ?? devices.value.length);
     if (!devices.value.some((item) => item.id === selectedId.value)) {
       selectedId.value = devices.value[0]?.id || "";
     }
   } catch (cause) {
-    loadError.value = errorMessage(cause, "诊断设备加载失败");
+    if (sequence === deviceLoadSequence) loadError.value = errorMessage(cause, "诊断设备加载失败");
   } finally {
-    if (sequence === deviceLoadSequence) loadingMoreDevices.value = false;
+    if (sequence === deviceLoadSequence) devicesLoading.value = false;
   }
 }
 
@@ -179,14 +169,13 @@ async function load() {
   metricsAvailable.value = false;
   try {
     const [deviceResult, metricsResult] = await Promise.allSettled([
-      api.devices({ type: "GB28181", page: 1, size: DEVICE_PAGE_SIZE }),
+      api.devices({ type: "GB28181", page: 1, size: devicePageSize.value }),
       api.gbMetrics(),
     ]);
     if (deviceResult.status === "rejected") throw deviceResult.reason;
     const initialItems = deviceResult.value.data?.items || [];
     devices.value = initialItems.filter(isGbDevice);
     devicePage.value = 1;
-    loadedDeviceCount.value = initialItems.length;
     deviceTotal.value = Number(deviceResult.value.data?.total ?? initialItems.length);
     const routeId = String(route.query.device || "");
     if (routeId && !devices.value.some((item) => item.id === routeId)) {
@@ -241,11 +230,12 @@ async function run() {
   }
 }
 
+watch(selectedId, () => { lastResult.value = "尚未在本次会话执行探测"; });
 watch(deviceQuery, () => {
   window.clearTimeout(deviceSearchTimer);
   deviceSearchTimer = window.setTimeout(() => {
     loadError.value = "";
-    void loadDevicePage(true);
+    void loadDevicePage();
   }, 350);
 });
 onMounted(load);
@@ -265,7 +255,7 @@ onBeforeUnmount(() => window.clearTimeout(deviceSearchTimer));
         <RouterLink class="btn" to="/gb28181-capabilities"><ShieldCheck />四版本能力</RouterLink>
         <button
             class="btn btn-primary"
-            :disabled="running || !selected || !selected.is_online"
+            :disabled="running || devicesLoading || !selected || !selected.is_online"
             :title="selected && !selected.is_online ? '设备离线时无法执行能力探测' : undefined"
         @click="run"
       >
@@ -284,12 +274,14 @@ onBeforeUnmount(() => window.clearTimeout(deviceSearchTimer));
         <label class="field"
           ><Search /><input
             v-model="deviceQuery"
+            :disabled="running || loading"
             class="input"
             aria-label="搜索诊断设备"
             placeholder="搜索设备名称或编号"
         /></label>
         <select
             v-model="selectedId"
+            :disabled="running || devicesLoading"
             class="select"
             aria-label="选择诊断设备"
           >
@@ -297,16 +289,6 @@ onBeforeUnmount(() => window.clearTimeout(deviceSearchTimer));
               {{ item.name || item.device_id || item.id }}
             </option>
           </select>
-        <button
-          v-if="canLoadMoreDevices"
-          type="button"
-          class="btn btn-sm"
-          :disabled="loadingMoreDevices"
-          @click="loadDevicePage(false)"
-        >
-          <LoaderCircle v-if="loadingMoreDevices" class="animate-spin" />
-          {{ loadingMoreDevices ? "加载中…" : "更多设备" }}
-        </button>
         <span class="protocol-tag blue"
           >GB/T 28181-{{
             selected?.ext?.gb_effective_version ||
@@ -321,6 +303,7 @@ onBeforeUnmount(() => window.clearTimeout(deviceSearchTimer));
           lastResult
         }}</span>
       </div>
+      <ListPagination v-model:size="devicePageSize" label="诊断设备分页" :page="devicePage" :total="deviceTotal" :disabled="loading || devicesLoading || running" @change="loadDevicePage" />
       <div v-if="loading" class="empty-state">
         <LoaderCircle class="mx-auto mb-2 animate-spin" />正在加载设备档案…
       </div>

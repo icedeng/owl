@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import ListPagination from './ListPagination.vue'
+import { DEFAULT_PAGE_SIZE } from '../utils/pagination'
 import { computed, ref, watch } from 'vue';
-import { ChevronLeft, ChevronRight, RefreshCw, Search } from '@lucide/vue';
+import { RefreshCw, Search } from '@lucide/vue';
 import type { MediaInspectionResult } from '../types/api';
 import { inspectionRows, inspectionText, inspectionValue, type InspectionColumn, type InspectionRow } from '../utils/mediaInspection';
 import { formatDate } from '../utils/format';
@@ -19,17 +21,15 @@ defineEmits<{ refresh: []; inspect: [row: InspectionRow] }>();
 const query = ref('');
 const filter = ref('');
 const page = ref(1);
-const size = ref(20);
+const size = ref(DEFAULT_PAGE_SIZE);
 const rows = computed(() => inspectionRows(props.result));
 const filterOptions = computed(() => props.filterKey ? [...new Set(rows.value.map((row) => String(inspectionValue(row, props.filterKey!) ?? '')).filter(Boolean))].sort() : []);
 const filtered = computed(() => rows.value.filter((row) => {
   if (filter.value && String(inspectionValue(row, props.filterKey || '')) !== filter.value) return false;
   return !query.value.trim() || JSON.stringify(row).toLowerCase().includes(query.value.trim().toLowerCase());
 }));
-const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length / size.value)));
 const visible = computed(() => filtered.value.slice((page.value - 1) * size.value, page.value * size.value));
-watch([query, filter, size], () => { page.value = 1; });
-watch(pages, (value) => { page.value = Math.min(page.value, value); });
+watch([query, filter], () => { page.value = 1; });
 const cell = (row: InspectionRow, column: InspectionColumn) => inspectionText(inspectionValue(row, column.key), column.kind);
 </script>
 
@@ -44,7 +44,7 @@ const cell = (row: InspectionRow, column: InspectionColumn) => inspectionText(in
       <div class="inspection-toolbar">
         <label class="inspection-search"><Search aria-hidden="true" /><input v-model="query" class="input plain" type="search" :aria-label="`搜索${title}`" placeholder="搜索当前快照的全部字段" /></label>
         <label v-if="filterKey && filterOptions.length" class="inspection-filter"><span>{{ filterLabel || '分类' }}</span><select v-model="filter" class="select"><option value="">全部</option><option v-for="option in filterOptions" :key="option" :value="option">{{ option }}</option></select></label>
-        <span class="inspection-count">{{ filtered.length }} / {{ rows.length }} 条</span>
+        <span class="inspection-count">采集于 {{ formatDate(result.fetched_at) }} · {{ filtered.length }} / {{ rows.length }} 条</span>
       </div>
       <div v-if="visible.length" class="inspection-table-wrap" role="region" :aria-label="`${title}数据表`" tabindex="0">
         <table class="inspection-table"><thead><tr><th v-for="column in columns" :key="column.key" scope="col">{{ column.label }}</th><th scope="col">详情</th></tr></thead>
@@ -52,7 +52,7 @@ const cell = (row: InspectionRow, column: InspectionColumn) => inspectionText(in
         </table>
       </div>
       <div v-else class="inspection-empty"><strong>{{ rows.length ? '没有匹配的结果' : '当前没有记录' }}</strong><p>{{ rows.length ? '请调整搜索词或分类筛选。' : '本次查询成功；节点当前未返回此类运行记录。' }}</p></div>
-      <footer class="inspection-footer"><span>采集于 {{ formatDate(result.fetched_at) }}</span><div><label>每页 <select v-model.number="size" class="select" :aria-label="`${title}每页条数`"><option :value="20">20</option><option :value="50">50</option><option :value="100">100</option></select> 条</label><button class="icon-btn" type="button" :disabled="page <= 1" aria-label="上一页" @click="page--"><ChevronLeft aria-hidden="true" /></button><span>{{ page }} / {{ pages }}</span><button class="icon-btn" type="button" :disabled="page >= pages" aria-label="下一页" @click="page++"><ChevronRight aria-hidden="true" /></button></div></footer>
+      <ListPagination v-model:size="size" :label="`${title}分页`" :page="page" :total="filtered.length" :disabled="loading" @change="page = $event" />
     </template>
   </section>
 </template>
@@ -79,13 +79,9 @@ const cell = (row: InspectionRow, column: InspectionColumn) => inspectionText(in
 .inspection-raw pre { min-width: 220px; max-width: 480px; max-height: 320px; padding: 10px; margin: 8px 0 0; overflow: auto; color: var(--ink); background: var(--panel-3); border-radius: var(--radius-sm); font: 12px/1.7 monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .inspection-empty, .inspection-loading, .inspection-message { padding: 28px 16px; background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius-sm); font-size: 13px; }
 .inspection-message.error { background: var(--red-soft); color: var(--red); }
-.inspection-footer, .inspection-footer > div, .inspection-footer label { display: flex; align-items: center; gap: 8px; }
-.inspection-footer { flex-wrap: wrap; justify-content: space-between; margin-top: 12px; color: var(--muted); font-size: 12px; }
-.inspection-footer .select { min-height: 30px; padding: 0 6px; }
-.inspection-footer .icon-btn { width: 30px; height: 30px; }
 @media (max-width: 640px) {
   .inspection-heading { gap: 8px; }.inspection-toolbar { align-items: stretch; }.inspection-search { flex-basis: 100%; max-width: none; }
-  .inspection-footer > div { flex-wrap: wrap; }.inspection-footer .icon-btn, .inspection-footer .select, .inspection-filter .select, .inspection-heading .btn { min-width: 44px; min-height: 44px; }
+  .inspection-filter .select, .inspection-heading .btn { min-width: 44px; min-height: 44px; }
   .inspection-table, .inspection-table tbody, .inspection-table tr, .inspection-table td { display: block; }.inspection-table thead { display: none; }
   .inspection-table tr { padding: 8px 12px; border-bottom: 1px solid var(--line); }.inspection-table tr:last-child { border-bottom: 0; }
   .inspection-table td { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 10px; min-width: 0; max-width: none; padding: 5px 0; border: 0; }

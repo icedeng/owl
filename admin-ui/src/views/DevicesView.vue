@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import ListPagination from "../components/ListPagination.vue";
+import { DEFAULT_PAGE_SIZE } from "../utils/pagination";
 import GatewaySelector from "../features/access-gateway/components/GatewaySelector.vue";
 import IngressBadge from "../features/access-gateway/components/IngressBadge.vue";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import {
   Clock3,
-  ChevronLeft,
   ChevronRight,
   Eye,
   EyeOff,
@@ -60,7 +61,7 @@ const statisticKind = ref<StatisticKind>("heartbeat");
 const statisticLoading = ref(false);
 const statisticError = ref("");
 const statisticRows = ref<DeviceHistoryRecord[]>([]);
-const PAGE_SIZE = 20;
+const pageSize = ref(DEFAULT_PAGE_SIZE);
 let loadSequence = 0;
 let legacyGatewayID: string | null = null;
 let searchTimer: number | undefined;
@@ -74,9 +75,6 @@ const accessInfo = reactive({
 });
 
 const filtered = computed(() => rows.value);
-const pageCount = computed(() =>
-  Math.max(1, Math.ceil(total.value / PAGE_SIZE))
-);
 const pagedRows = computed(() => rows.value);
 const hasFilters = computed(() => Boolean(gatewayID.value || query.value || status.value !== "all" || version.value !== "all"));
 const statisticTitle = computed(() =>
@@ -219,7 +217,7 @@ async function load(refreshSummary = false) {
       const response = await api.devices({
         page: currentPage.value,
         gateway_id: gatewayID.value || undefined,
-        size: PAGE_SIZE,
+        size: pageSize.value,
         type: "GB28181",
         key: query.value.trim() || undefined,
         is_online:
@@ -243,8 +241,8 @@ async function load(refreshSummary = false) {
       const matched = legacyRows.value.filter(matchesFilters);
       total.value = matched.length;
       rows.value = matched.slice(
-        (currentPage.value - 1) * PAGE_SIZE,
-        currentPage.value * PAGE_SIZE
+        (currentPage.value - 1) * pageSize.value,
+        currentPage.value * pageSize.value
       );
     }
   } catch (cause) {
@@ -256,9 +254,7 @@ async function load(refreshSummary = false) {
 }
 
 function changePage(next: number) {
-  const target = Math.min(pageCount.value, Math.max(1, next));
-  if (target === currentPage.value) return;
-  currentPage.value = target;
+  currentPage.value = next;
   void load();
 }
 
@@ -512,27 +508,7 @@ watch([query, status, version, gatewayID], () => {
           </div>
         </div>
       </div>
-      <div class="pagination">
-        <span>共 {{ total }} 条匹配记录</span>
-        <div v-if="pageCount > 1" class="pagination-actions" aria-label="设备列表分页">
-          <button
-            type="button"
-            class="page-btn"
-            :disabled="currentPage === 1"
-            aria-label="上一页"
-            @click="changePage(currentPage - 1)"
-          ><ChevronLeft /></button>
-          <span>第 {{ currentPage }} / {{ pageCount }} 页</span>
-          <button
-            type="button"
-            class="page-btn"
-            :disabled="currentPage === pageCount"
-            aria-label="下一页"
-            @click="changePage(currentPage + 1)"
-          ><ChevronRight /></button>
-        </div>
-        <span v-else class="section-note">共 1 页</span>
-      </div>
+      <ListPagination v-model:size="pageSize" label="设备列表分页" :page="currentPage" :total="total" :disabled="loading" @change="changePage" />
     </section>
 
     <ModalDialog

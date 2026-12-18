@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ListPagination from '../../../components/ListPagination.vue'
+import { DEFAULT_PAGE_SIZE } from '../../../utils/pagination'
 import { createRequestKey } from '../requestKey'
 import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
@@ -25,6 +27,11 @@ const tabs = [
   ['sessions', '媒体与任务'], ['config', '配置与能力'], ['deployment', '部署与运维'], ['events', '事件审计'],
 ]
 const tab = computed({ get: () => tabs.some(t => t[0] === route.query.tab) ? String(route.query.tab) : 'metrics', set: value => { void router.replace({ query: { ...route.query, tab: value === 'metrics' ? undefined : value } }) } }); const page = ref(1); const hours = ref(1); const metric = ref('media_sessions')
+const pageSize = ref(DEFAULT_PAGE_SIZE)
+const devicePageSize = ref(DEFAULT_PAGE_SIZE)
+const channelPageSize = ref(DEFAULT_PAGE_SIZE)
+const loadingDevices = ref(false)
+const loadingChannels = ref(false)
 const devices = shallowRef<Page<Device>>(); const sessions = shallowRef<Page<Session>>(); const events = shallowRef<Page<Event>>(); const platforms = shallowRef<Page<Record<string, unknown>>>(); const metrics = shallowRef<MetricSeries>()
 const operationID = ref('')
 const diagnosticDevice = ref(''); const diagnosticChannel = ref(''); const channelPage = ref(1)
@@ -37,7 +44,8 @@ function queryFilters() {
  const keys = tab.value === 'devices' ? ['q','online'] : tab.value === 'platforms' ? ['q','state'] : tab.value === 'sessions' ? ['purpose','state','subject_id'] : tab.value === 'events' ? ['type','subject_id','start','end'] : []
  return Object.fromEntries(keys.flatMap(key => { const value = filters[key as keyof typeof filters].trim(); return value ? [[key,value]] : [] }))
 }
-function applyFilters() { page.value = 1; void refresh() }
+function changePage(value: number) { page.value = value; void refresh() }
+function applyFilters() { changePage(1) }
 const template = ref(''); const warnings = shallowRef<string[]>([]); const templateFormat = ref('toml')
 const action = shallowRef<{ label: string; kind: string; session?: string }>(); const reason = ref(''); const force = ref(false)
 let pendingKey = ''; let pendingBody = ''
@@ -82,18 +90,18 @@ const { refresh } = useVisiblePoll(async signal => {
   catch (e) { if (!signal.aborted) error.value = errorMessage(e) }
   if (signal.aborted) return
   try {
-    if (tab.value === 'devices') devices.value = await gatewayAPI.devices(id.value, page.value, signal, queryFilters())
-    if (tab.value === 'sessions') sessions.value = await gatewayAPI.sessions(id.value, page.value, signal, queryFilters())
-    if (tab.value === 'platforms') platforms.value = await gatewayAPI.platforms(id.value, page.value, signal, queryFilters())
-    if (tab.value === 'events') events.value = await gatewayAPI.events(id.value, page.value, signal, queryFilters())
+    if (tab.value === 'devices') devices.value = await gatewayAPI.devices(id.value, page.value, signal, queryFilters(), pageSize.value)
+    if (tab.value === 'sessions') sessions.value = await gatewayAPI.sessions(id.value, page.value, signal, queryFilters(), pageSize.value)
+    if (tab.value === 'platforms') platforms.value = await gatewayAPI.platforms(id.value, page.value, signal, queryFilters(), pageSize.value)
+    if (tab.value === 'events') events.value = await gatewayAPI.events(id.value, page.value, signal, queryFilters(), pageSize.value)
     if (tab.value === 'metrics') metrics.value = await gatewayAPI.metrics(id.value, hours.value, signal)
     if (tab.value === 'deployment') releases.value = await gatewayAPI.events(id.value, 1, signal, { type: 'release_report' })
     tabError.value = ''
   } catch (e) { if (!signal.aborted) tabError.value = errorMessage(e) }
   finally { if (!signal.aborted) loading.value = false }
 })
-watch([tab, hours], () => { page.value = 1; void refresh() }); watch(page, () => void refresh())
-watch(id, () => { gateway.value = undefined; devices.value = undefined; sessions.value = undefined; events.value = undefined; platforms.value = undefined; metrics.value = undefined; diagnosis.value = undefined; template.value = ''; warnings.value = []; operationID.value = ''; diagnosticDevice.value = ''; diagnosticChannel.value = ''; channelDiagnosis.value = undefined; releases.value = undefined; void refresh() })
+watch([tab, hours], () => changePage(1))
+watch(id, () => { page.value = 1; gateway.value = undefined; devices.value = undefined; sessions.value = undefined; events.value = undefined; platforms.value = undefined; metrics.value = undefined; diagnosis.value = undefined; template.value = ''; warnings.value = []; operationID.value = ''; diagnosticDevice.value = ''; diagnosticChannel.value = ''; channelDiagnosis.value = undefined; releases.value = undefined; void refresh() })
 function saved(result: Gateway | Operation) { if ('operation_id' in result) operationID.value = result.operation_id; void refresh() }
 
 async function run(fn: () => Promise<void>) { if (busy.value) return; busy.value = true; error.value = ''; try { await fn() } catch (e) { error.value = errorMessage(e) } finally { busy.value = false } }
@@ -114,16 +122,32 @@ let diagnosticChannelSequence = 0
 async function loadDiagnosticDevices(page = 1) {
   const request = ++diagnosticDeviceSequence; const gatewayID = id.value
   diagnosticError.value = ''
-  try { const result = await gatewayAPI.devices(gatewayID, page); if (request === diagnosticDeviceSequence && gatewayID === id.value) diagnosticDevices.value = result }
+  loadingDevices.value = true
+  try {
+    const result = await gatewayAPI.devices(gatewayID, page, undefined, {}, devicePageSize.value)
+    if (request !== diagnosticDeviceSequence || gatewayID !== id.value) return
+    diagnosticDevices.value = result
+    if (!result.items.some(item => item.device_id === diagnosticDevice.value)) diagnosticDevice.value = ''
+  }
   catch (e) { if (request === diagnosticDeviceSequence && gatewayID === id.value) diagnosticError.value = errorMessage(e) }
+  finally { if (request === diagnosticDeviceSequence) loadingDevices.value = false }
 }
 async function loadDiagnosticChannels(page = 1) {
   const request = ++diagnosticChannelSequence; const deviceID = diagnosticDevice.value; const gatewayID = id.value
-  channelPage.value = page; diagnosticChannel.value = ''; diagnosticChannels.value = []; channelTotal.value = 0; diagnosticError.value = ''
+  channelPage.value = page; diagnosticChannel.value = ''; diagnosticChannels.value = []; diagnosticError.value = ''
+  channelDiagnosis.value = undefined
+  loadingChannels.value = Boolean(deviceID)
+  if (page === 1) channelTotal.value = 0
   if (!diagnosticDevice.value) return
-  try { const response = await api.channels({ did: deviceID, page, size: 30 }); if (request !== diagnosticChannelSequence || deviceID !== diagnosticDevice.value || gatewayID !== id.value) return; diagnosticChannels.value = response.data.items || []; channelTotal.value = response.data.total || 0 } catch (e) { if (request === diagnosticChannelSequence && gatewayID === id.value) diagnosticError.value = errorMessage(e) }
+  try {
+    const response = await api.channels({ did: deviceID, page, size: channelPageSize.value })
+    if (request !== diagnosticChannelSequence || deviceID !== diagnosticDevice.value || gatewayID !== id.value) return
+    diagnosticChannels.value = response.data.items || []
+    channelTotal.value = response.data.total || 0
+  } catch (e) { if (request === diagnosticChannelSequence && gatewayID === id.value) diagnosticError.value = errorMessage(e) }
+  finally { if (request === diagnosticChannelSequence) loadingChannels.value = false }
 }
-watch(diagnosticDevice, () => { channelDiagnosis.value = undefined; void loadDiagnosticChannels() })
+watch(diagnosticDevice, () => void loadDiagnosticChannels())
 watch([tab, id], ([value]) => { diagnosticDevices.value = undefined; if (value === 'deployment') void loadDiagnosticDevices() }, { immediate: true })
 async function diagnoseChannel() {
   if (!gateway.value || !diagnosticChannel.value || diagnosing.value) return
@@ -196,15 +220,18 @@ function openAction(kind: string, label: string, session?: string) { error.value
 <section v-else-if="tab === 'deployment'" class="content">
 <header class="section-head"><h2 class="section-title">网关软件</h2><span class="section-note">{{ gateway.software ? `B ${gateway.software.build} · 协议 v${gateway.software.protocol_version}` : 'B 版本暂不可用，旧版本需升级后上报' }}</span></header>
 <section class="diagnosis-section"><h2 class="section-title">通道链路诊断</h2><p class="section-note">选择本网关下的通道，临时点播以检查各阶段。诊断结束自动回收会话，最多等待约 60 秒；正在观看的直播不受影响。</p>
-<div class="actions"><select v-model="diagnosticDevice" class="select" aria-label="诊断设备" :disabled="diagnosing"><option value="">请选择设备</option><option v-for="d in diagnosticDevices?.items" :key="d.device_id" :value="d.device_id">{{ d.name || d.device_code }}</option></select><button class="btn" :disabled="diagnosing || !diagnosticDevices || diagnosticDevices.page === 1" @click="loadDiagnosticDevices((diagnosticDevices?.page || 1) - 1)">上一批设备</button><button class="btn" :disabled="diagnosing || !diagnosticDevices || diagnosticDevices.page * diagnosticDevices.size >= diagnosticDevices.total" @click="loadDiagnosticDevices((diagnosticDevices?.page || 1) + 1)">下一批设备</button></div>
-<div class="actions diagnostic-channel"><select v-model="diagnosticChannel" class="select" aria-label="诊断通道" :disabled="diagnosing || !diagnosticDevice"><option value="">请选择通道</option><option v-for="ch in diagnosticChannels" :key="ch.id" :value="ch.id">{{ ch.name || ch.channel_id }}</option></select><button class="btn" :disabled="diagnosing || channelPage === 1" @click="loadDiagnosticChannels(channelPage - 1)">上一批通道</button><button class="btn" :disabled="diagnosing || channelPage * 30 >= channelTotal" @click="loadDiagnosticChannels(channelPage + 1)">下一批通道</button><button class="btn btn-primary" :disabled="busy || diagnosing || !diagnosticChannel || gateway.admin_state !== 'enabled'" @click="diagnoseChannel">{{ diagnosing ? '正在诊断…' : '开始链路诊断' }}</button></div>
+<div class="actions"><select v-model="diagnosticDevice" class="select" aria-label="诊断设备" :disabled="diagnosing || loadingDevices"><option value="">请选择设备</option><option v-for="d in diagnosticDevices?.items" :key="d.device_id" :value="d.device_id">{{ d.name || d.device_code }}</option></select></div>
+<ListPagination v-if="diagnosticDevices" v-model:size="devicePageSize" label="网关诊断设备分页" :page="diagnosticDevices.page" :total="diagnosticDevices.total" :disabled="diagnosing || loadingDevices" @change="loadDiagnosticDevices" />
+<div class="actions diagnostic-channel"><select v-model="diagnosticChannel" class="select" aria-label="诊断通道" :disabled="diagnosing || loadingDevices || loadingChannels || !diagnosticDevice"><option value="">请选择通道</option><option v-for="ch in diagnosticChannels" :key="ch.id" :value="ch.id">{{ ch.name || ch.channel_id }}</option></select><button class="btn btn-primary" :disabled="busy || diagnosing || loadingDevices || loadingChannels || !diagnosticChannel || gateway.admin_state !== 'enabled'" @click="diagnoseChannel">{{ diagnosing ? '正在诊断…' : '开始链路诊断' }}</button></div>
+<ListPagination v-if="diagnosticDevice" v-model:size="channelPageSize" label="网关诊断通道分页" :page="channelPage" :total="channelTotal" :disabled="diagnosing || loadingDevices || loadingChannels" @change="loadDiagnosticChannels" />
 <p v-if="diagnosing" role="status" class="section-note">正在检查设备响应与媒体回流，请稍候。</p><p v-if="diagnosticError" class="warning-box" role="alert">{{ diagnosticError }}</p>
 <div v-if="channelDiagnosis" aria-live="polite"><p>{{ channelDiagnosis.media_path_verified ? '已验证通道可播放' : '链路未全部验证，请查看各阶段结果' }}</p><ul class="diagnosis-list"><li v-for="check in channelDiagnosis.checks" :key="check.name"><strong>{{ probeLabels[check.name] || check.name }}</strong><GatewayState :value="check.status" /><span>{{ check.msg }}<small>{{ check.status === 'skipped' ? '未观测到耗时' : `${check.duration_ms} ms` }} · {{ check.reason }}</small></span></li></ul></div></section>
 <section v-if="diagnosis" class="diagnosis-section"><header class="section-head"><h2 class="section-title">连接诊断结果</h2><GatewayState :value="diagnosis.can_enable ? 'passed' : 'failed'" /></header><ul class="diagnosis-list"><li v-for="check in diagnosis.checks" :key="check.name"><strong>{{ probeLabels[check.name] || check.name }}</strong><GatewayState :value="check.status" /><span>{{ check.msg || '—' }}</span></li></ul></section><h2 class="section-title">当前凭据</h2><template v-if="gateway.certificate"><p>状态 {{ stateLabel(gateway.certificate.status) }} · 有效期 {{ new Date(gateway.certificate.not_before).toLocaleString() }} 至 {{ new Date(gateway.certificate.not_after).toLocaleString() }}</p><p class="fingerprint">指纹 {{ gateway.certificate.fingerprint }}</p><p class="fingerprint">CA {{ gateway.certificate.ca_fingerprint }}</p></template><p v-else>尚未导入凭据。</p><div class="actions"><select v-model="templateFormat" class="select" aria-label="部署模板"><option value="toml">TOML</option><option value="compose">Compose</option></select><button class="btn" :disabled="busy" @click="deployTemplate">生成部署模板</button></div><p v-for="w in warnings" :key="w">{{ w }}</p><pre v-if="template">{{ template }}</pre>
   <section class="tab-section"><header class="section-head"><h2 class="section-title">最近发布结果</h2><button class="btn" @click="filters.type = 'release_report'; tab = 'events'">查看全部</button></header><p v-if="!releases?.items.length" class="section-note">暂无统一发布工具回写的报告。</p><ul class="release-list"><li v-for="e in releases?.items" :key="e.event_id"><span>{{ formatDate(e.occurred_at) }} · {{ e.actor }}</span><pre>{{ e.details }}</pre></li></ul><p class="section-note">升级由统一发布工具执行预检、排空、备份与回退；报告显示实际执行结果。</p></section>
   <section class="tab-section gateway-operations"><div><h2 class="section-title">网关运维</h2><p class="section-note">排空后停止接入新业务，待已有业务结束。停用与重连可能中断当前业务。</p></div><div class="actions"><button class="btn" :disabled="busy || gateway.admin_state === 'enabled'" @click="openAction('enabled','启用网关')">启用</button><button class="btn" :disabled="busy || gateway.admin_state !== 'enabled'" @click="openAction('draining','排空网关')">排空</button><button class="btn" :disabled="busy || gateway.admin_state === 'disabled'" @click="openAction('disabled','停用网关')">停用</button><button class="btn" :disabled="busy" @click="openAction('reconnect','重连网关')">重连</button><button class="btn btn-danger" :disabled="busy" @click="openAction('delete','删除网关')">删除</button></div></section>
 </section>
-<p class="empty-state" v-if="['devices','platforms','sessions','events'].includes(tab) && !currentPage && !tabError">正在加载…</p><footer v-if="['devices','platforms','sessions','events'].includes(tab)" class="actions gateway-detail-pagination"><span>共 {{ currentPage?.total ?? '—' }} 条</span><button class="btn" :disabled="loading || page === 1" @click="page--">上一页</button><span>第 {{ page }} / {{ Math.max(1, Math.ceil((currentPage?.total || 0) / (currentPage?.size || 20))) }} 页</span><button class="btn" :disabled="loading || !currentPage || page * currentPage.size >= currentPage.total" @click="page++">下一页</button></footer>
+<p class="empty-state" v-if="['devices','platforms','sessions','events'].includes(tab) && !currentPage && !tabError">正在加载…</p>
+<ListPagination v-if="['devices','platforms','sessions','events'].includes(tab) && currentPage" v-model:size="pageSize" label="网关详情分页" :page="page" :total="currentPage.total" :disabled="loading" @change="changePage" />
 </div>
 <GatewayEditor v-if="editor" :gateway="gateway" @saved="saved" @close="editor = false" /></template>
 <ModalDialog :open="!!action" :title="action?.label || ''" @close="!busy && (action = undefined)"><div class="gateway-confirm"><p v-if="error" class="warning-box" role="alert">{{ error }}</p><p v-if="action?.kind === 'delete'">删除前必须解除全部绑定并完成资源清理，网关 ID 会保留审计记录。</p><p v-else>此操作可能影响当前公网业务，请确认后执行。</p><label v-if="['reconnect','stop'].includes(action?.kind || '')">原因<textarea v-model="reason" class="textarea" rows="3" maxlength="500" /></label><label v-if="action?.kind === 'disabled'"><input v-model="force" type="checkbox" /> 强制停止全部活动业务</label></div><template #footer><button class="btn" :disabled="busy" @click="action = undefined">取消</button><button class="btn" :class="action?.kind === 'delete' ? 'btn-danger' : 'btn-primary'" :disabled="busy || (['reconnect','stop'].includes(action?.kind || '') && !reason.trim())" @click="confirmAction">{{ busy ? '处理中…' : '确认执行' }}</button></template></ModalDialog>
@@ -220,9 +247,9 @@ function openAction(kind: string, label: string, session?: string) { error.value
 .gateway-disclosure { margin-top: 16px; border-top: 1px solid var(--line); }.gateway-disclosure > summary { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 10px 0; color: var(--ink-strong); font-size: 13px; font-weight: 500; list-style: none; }.gateway-disclosure > summary::-webkit-details-marker { display: none; }.gateway-disclosure > summary > span { color: var(--muted); font-size: 12px; font-weight: 400; }.gateway-disclosure > summary::after { content: ''; width: 7px; height: 7px; margin-left: auto; margin-right: 3px; border-right: 1px solid currentColor; border-bottom: 1px solid currentColor; transform: rotate(45deg); }.gateway-disclosure[open] > summary::after { transform: rotate(225deg); }.disclosure-content { padding-top: 4px; }
 
 table { width: 100%; border-collapse: collapse; min-width: 640px; font-size: 13px; font-variant-numeric: tabular-nums; }th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }th { color: var(--muted); font-weight: 500; background: var(--panel-2); white-space: nowrap; }td { overflow-wrap: anywhere; }td a { color: var(--blue); }tr:hover td { background: var(--panel-2); }
-small { display: block; color: var(--muted); font-size: 12px; }td small { margin-top: 4px; }pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; font-size: 12px; line-height: 1.7; background: var(--panel-2); border-radius: var(--radius-sm); }.fingerprint { overflow-wrap: anywhere; font-family: monospace; }summary { cursor: pointer; color: var(--blue); font-size: 12px; }.gateway-detail-pagination { border: 0; border-top: 1px solid var(--line); border-radius: 0; justify-content: flex-end; padding: 12px 14px; background: var(--panel); color: var(--muted); font-size: 12px; }.gateway-detail-pagination > span:first-child { margin-right: auto; }
+small { display: block; color: var(--muted); font-size: 12px; }td small { margin-top: 4px; }pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; font-size: 12px; line-height: 1.7; background: var(--panel-2); border-radius: var(--radius-sm); }.fingerprint { overflow-wrap: anywhere; font-family: monospace; }summary { cursor: pointer; color: var(--blue); font-size: 12px; }
 .gateway-confirm { font-size: 13px; line-height: 1.8; }.gateway-confirm > p { margin: 0 0 14px; }.gateway-confirm label { display: block; }.gateway-confirm .textarea { display: block; width: 100%; margin-top: 8px; }
 @media (max-width: 1100px) { .gateway-operations { align-items: flex-start; flex-direction: column; } }
 @media (max-width: 900px) { .runtime-facts { grid-template-columns: 1fr; } .state-updated { flex-basis: 100%; margin-left: 0; } }
-@media (max-width: 640px) { .gateway-detail .page-back-btn { width: 44px; height: 44px; }.gateway-detail .device-command-header { align-items: stretch; }.section-head { align-items: flex-start; flex-wrap: wrap; }.diagnosis-list li { grid-template-columns: minmax(0, 1fr) auto; }.diagnosis-list li > span:last-child { grid-column: 1 / -1; }.runtime-facts > div { padding-right: 0; }.gateway-filters > .input, .gateway-filters > .select { width: 100%; }.gateway-detail .btn, .gateway-detail .input, .gateway-detail .select { min-height: 44px; }.gateway-detail-pagination > span:first-child { flex-basis: 100%; } }
+@media (max-width: 640px) { .gateway-detail .page-back-btn { width: 44px; height: 44px; }.gateway-detail .device-command-header { align-items: stretch; }.section-head { align-items: flex-start; flex-wrap: wrap; }.diagnosis-list li { grid-template-columns: minmax(0, 1fr) auto; }.diagnosis-list li > span:last-child { grid-column: 1 / -1; }.runtime-facts > div { padding-right: 0; }.gateway-filters > .input, .gateway-filters > .select { width: 100%; }.gateway-detail .btn, .gateway-detail .input, .gateway-detail .select { min-height: 44px; } }
 </style>

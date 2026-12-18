@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ListPagination from "../components/ListPagination.vue";
+import { DEFAULT_PAGE_SIZE } from "../utils/pagination";
 import EventPolicyEditor from "../components/EventPolicyEditor.vue";
 import IngressBadge from "../features/access-gateway/components/IngressBadge.vue";
 import MigrationPanel from "../features/access-gateway/components/MigrationPanel.vue";
@@ -9,7 +11,6 @@ import {
   ArrowLeft,
   Camera,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
   Clock3,
   Download,
@@ -90,7 +91,7 @@ const historyError = ref("");
 const editOpen = ref(false);
 const deleteOpen = ref(false);
 const deleting = ref(false);
-const CHANNEL_PAGE_SIZE = 25;
+const channelPageSize = ref(DEFAULT_PAGE_SIZE);
 const gbCapabilityOptions = [
   ["config_query", "配置查询"],
   ["config_write", "配置写入"],
@@ -371,9 +372,6 @@ const streamMode = computed(() => {
   const mode = Number(device.value?.stream_mode);
   return ({ 0: "UDP", 1: "TCP 被动", 2: "TCP 主动" } as Record<number, string>)[mode] || device.value?.transport?.toUpperCase() || "—";
 });
-const channelPageCount = computed(() =>
-  Math.max(1, Math.ceil(channelResultTotal.value / CHANNEL_PAGE_SIZE))
-);
 const recentActivity = computed(() => {
   const rows = [...heartbeatHistory.value, ...registerHistory.value];
   const kinds = new Set(rows.map((item) => item.kind));
@@ -436,7 +434,7 @@ async function load() {
     channelFilters.status = "all";
     channelError.value = "";
     const [channelResponse, onlineChannelResponse, heartbeatResponse, registerResponse] = await Promise.allSettled([
-      api.channels({ did: data.id, page: 1, size: CHANNEL_PAGE_SIZE, include_stream_status: true }),
+      api.channels({ did: data.id, page: 1, size: channelPageSize.value, include_stream_status: true }),
       countItems(api.channels, { did: data.id, is_online: true }),
       api.deviceHistory(data.id, "heartbeat", { page: 1, size: 6 }),
       api.deviceHistory(data.id, "register", { page: 1, size: 6 }),
@@ -570,13 +568,11 @@ function applyChannelFilters(reset = false) {
   }
   channelFilters.key = channelQuery.value.trim();
   channelFilters.status = channelStatus.value;
-  void changeChannelPage(1, true);
+  void changeChannelPage(1);
 }
 
-async function changeChannelPage(next: number, force = false) {
+async function changeChannelPage(target: number) {
   if (!device.value || loading.value) return;
-  const target = Math.min(channelPageCount.value, Math.max(1, next));
-  if (!force && target === channelPage.value && !channelError.value) return;
   const sequence = ++channelRequestSequence;
   channelLoading.value = true;
   channelError.value = "";
@@ -584,7 +580,7 @@ async function changeChannelPage(next: number, force = false) {
     const response = await api.channels({
       did: device.value.id,
       page: target,
-      size: CHANNEL_PAGE_SIZE,
+      size: channelPageSize.value,
       include_stream_status: true,
       key: channelFilters.key || undefined,
       is_online: channelFilters.status === "all" ? undefined : channelFilters.status === "online",
@@ -976,10 +972,10 @@ onMounted(load);
                 <button class="btn" type="submit"><Search />查询</button>
                 <button v-if="channelFilters.key || channelFilters.status !== 'all'" class="btn" type="button" @click="applyChannelFilters(true)">重置</button>
                 <span class="toolbar-spacer" />
-                <button class="btn" type="button" :disabled="channelLoading || loading" @click="changeChannelPage(channelPage, true)"><RefreshCcw />刷新状态</button>
+                <button class="btn" type="button" :disabled="channelLoading || loading" @click="changeChannelPage(channelPage)"><RefreshCcw />刷新状态</button>
                 <button v-if="isGb" class="btn" type="button" :disabled="loading || Boolean(actionLoading)" @click="runAction('同步通道', () => api.catalog(device!.id), true)"><LoaderCircle v-if="actionLoading === '同步通道'" class="animate-spin" /><RefreshCcw v-else />同步通道</button>
               </form>
-              <div v-if="channelError" class="inline-resource-error" role="alert"><span>{{ channelError }}</span><button type="button" class="btn btn-sm" @click="changeChannelPage(channelPage, true)">重试</button></div>
+              <div v-if="channelError" class="inline-resource-error" role="alert"><span>{{ channelError }}</span><button type="button" class="btn btn-sm" @click="changeChannelPage(channelPage)">重试</button></div>
               <div v-else-if="channelLoading || loading" class="compact-empty" role="status"><LoaderCircle class="animate-spin" /><span>正在加载通道…</span></div>
               <div v-else class="table-wrap">
                 <table class="data-table device-channel-table">
@@ -1001,14 +997,7 @@ onMounted(load);
                 </table>
                 <div v-if="!relatedChannels.length" class="compact-empty"><ListVideo /><span><strong>{{ channelFilters.key || channelFilters.status !== 'all' ? "没有符合条件的通道" : "暂无通道资源" }}</strong><small>{{ channelFilters.key || channelFilters.status !== 'all' ? "调整条件或重置筛选，查看全部通道。" : isGb ? "同步通道可从设备获取最新目录。" : "等待设备上报通道资源。" }}</small></span></div>
               </div>
-              <div class="pagination">
-                <span aria-live="polite">{{ channelFilters.key || channelFilters.status !== 'all' ? '匹配' : '共' }} {{ channelError ? '—' : channelResultTotal }} 路通道</span>
-                <div v-if="channelPageCount > 1" class="pagination-actions" aria-label="设备通道分页">
-                  <button type="button" class="page-btn" :disabled="channelPage === 1 || channelLoading" aria-label="上一页通道" @click="changeChannelPage(channelPage - 1)"><ChevronLeft /></button>
-                  <span>第 {{ channelPage }} / {{ channelPageCount }} 页</span>
-                  <button type="button" class="page-btn" :disabled="channelPage === channelPageCount || channelLoading" aria-label="下一页通道" @click="changeChannelPage(channelPage + 1)"><ChevronRight /></button>
-                </div>
-              </div>
+              <ListPagination v-if="!channelError" v-model:size="channelPageSize" label="设备通道分页" :page="channelPage" :total="channelResultTotal" :disabled="loading || channelLoading" @change="changeChannelPage" />
             </section>
           </template>
 
